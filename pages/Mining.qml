@@ -543,13 +543,22 @@ Rectangle {
                     statusText.text = qsTr("Mining temporarily suspended.") + translationManager.emptyString;
                 }
                 else {
-                    var blockTime = 30; // Opacra
-                    var blocksPerDay = 86400 / blockTime;
-                    var globalHashRate = walletManager.networkDifficulty() / blockTime;
-                    var probabilityFindNextBlock = userHashRate / globalHashRate;
-                    var probabilityFindBlockDay = 1 - Math.pow(1 - probabilityFindNextBlock, blocksPerDay);
-                    var chanceFindBlockDay = Math.round(1 / probabilityFindBlockDay);
-                    statusText.text = qsTr("Mining at %1 H/s. It gives you a 1 in %2 daily chance of finding a block.").arg(userHashRate).arg(chanceFindBlockDay) + translationManager.emptyString;
+                    // Opacra: expected blocks a day = your share of the network's hashrate
+                    // (difficulty / 30 s) times 2,880 blocks a day = hashrate x 86,400 / difficulty.
+                    var difficulty = walletManager.networkDifficulty();
+                    if (!(difficulty > 0)) {
+                        statusText.text = qsTr("Mining at %1 H/s.").arg(userHashRate) + translationManager.emptyString;
+                    } else {
+                        var blocksPerDay = userHashRate * 86400 / difficulty;
+                        var expected;
+                        if (blocksPerDay >= 1.5)
+                            expected = qsTr("about %1 blocks a day on average").arg(Math.round(blocksPerDay));
+                        else if (blocksPerDay >= 0.67)
+                            expected = qsTr("about 1 block a day on average");
+                        else
+                            expected = qsTr("about 1 block every %1 days on average").arg(Math.max(2, Math.round(1 / blocksPerDay)));
+                        statusText.text = qsTr("Mining at %1 H/s: %2.").arg(userHashRate).arg(expected) + translationManager.emptyString;
+                    }
                 }  
             }
         }

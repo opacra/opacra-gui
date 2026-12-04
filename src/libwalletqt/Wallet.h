@@ -350,6 +350,10 @@ public:
     Q_INVOKABLE QString checkReserveProof(const QString &address, const QString &message, const QString &signature) const;
     // Rescan spent outputs
     Q_INVOKABLE bool rescanSpent();
+    //! true when the wallet must rescan the blockchain once before it can send (Opacra v1.0.2)
+    Q_INVOKABLE bool needsFullRescan();
+    //! full (soft) rescan from the start of the chain; keeps tx keys and notes
+    Q_INVOKABLE void rescanBlockchainAsync();
 
     // check if fork rules should be used
     Q_INVOKABLE bool useForkRules(quint8 version, quint64 earlyBlocks = 0) const;

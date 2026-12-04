@@ -1087,6 +1087,37 @@ QString Wallet::make_uri(const QString &address, const QString &amount, const QS
     return QString::fromStdString(m_walletImpl->make_uri(address.toStdString(), "", amountAtomic, tx_description.toStdString(), recipient_name.toStdString(), error));
 }
 
+bool Wallet::needsFullRescan()
+{
+    // Never block the interface: while the wallet is busy refreshing, answer "not now" and
+    // the caller asks again after a later refresh.
+    if (!m_asyncMutex.tryLock())
+        return false;
+    const bool needed = m_walletImpl->needsFullRescan();
+    m_asyncMutex.unlock();
+    return needed;
+}
+
+void Wallet::rescanBlockchainAsync()
+{
+    m_scheduler.run([this] {
+        refreshingSet(true);
+        const auto cleanup = sg::make_scope_guard([this]() noexcept {
+            refreshingSet(false);
+        });
+        bool result = false;
+        {
+            QMutexLocker locker(&m_asyncMutex);
+            result = m_walletImpl->rescanBlockchain();
+            m_history->refresh(currentSubaddressAccount());
+            m_subaddress->refresh(currentSubaddressAccount());
+            m_subaddressAccount->getAll();
+        }
+        if (result)
+            emit updated();
+    });
+}
+
 bool Wallet::rescanSpent()
 {
     QMutexLocker locker(&m_asyncMutex);

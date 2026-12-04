@@ -96,6 +96,16 @@ bool DaemonManager::start(const QString &flags, NetworkType::Type nettype, const
         arguments << "--no-sync";
     }
 
+    // Opacra: follow the project's signed DNS checkpoints on mainnet, as the seed nodes do,
+    // so a node started by the wallet can't be led onto a chain the network has refused.
+    // The node keeps running normally when DNS can't be read. A user can opt out with
+    // --disable-dns-checkpoints in the custom daemon flags.
+    if (nettype == NetworkType::MAINNET
+        && !arguments.contains("--enforce-dns-checkpointing")
+        && !arguments.contains("--disable-dns-checkpoints")
+        && !arguments.contains("--offline"))
+        arguments << "--enforce-dns-checkpointing";
+
     arguments << "--check-updates" << "disabled";
     arguments << "--non-interactive";
 

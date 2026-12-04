@@ -88,6 +88,7 @@ ApplicationWindow {
     property bool qrScannerEnabled: (typeof builtWithScanner != "undefined") && builtWithScanner
     property int blocksToSync: 1
     property int firstBlockSeen
+    property bool fundRescanPromptShown: false
     property bool isMining: false
     property int walletMode: persistentSettings.walletMode
     property var cameraUi
@@ -524,6 +525,7 @@ ApplicationWindow {
 
     function onWalletOpened(wallet) {
         hideProcessingSplash();
+        fundRescanPromptShown = false;
         walletName = usefulName(wallet.path)
         console.log(">>> wallet opened: " + wallet)
         if (wallet.status !== Wallet.Status_Ok) {
@@ -769,7 +771,28 @@ ApplicationWindow {
         if(currentWallet.history.count == 0)
             currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
 
+        // Opacra v1.0.2: a wallet made by an earlier version rescans once before it can send
+        if (daemonSynced && !fundRescanPromptShown && !confirmationDialog.visible && !currentWallet.viewOnly && currentWallet.needsFullRescan())
+            showFundRescanDialog();
+
         onWalletUpdate();
+    }
+
+    function showFundRescanDialog() {
+        fundRescanPromptShown = true;
+        confirmationDialog.title = qsTr("One-time rescan needed") + translationManager.emptyString;
+        confirmationDialog.text = qsTr("Wallets made by an earlier version need one full rescan before they can send. It builds the wallet's own record of the development fund's outputs, so they are never used as decoys.\n\n"
+                                       + "Your coins are safe and receiving keeps working. Notes and transaction keys are kept; recipient addresses in your history are not.\n\n"
+                                       + "Rescan now? It can take a few minutes.") + translationManager.emptyString;
+        confirmationDialog.icon = StandardIcon.Question;
+        confirmationDialog.okText = qsTr("Rescan now") + translationManager.emptyString;
+        confirmationDialog.cancelText = qsTr("Later") + translationManager.emptyString;
+        confirmationDialog.onAcceptedCallback = function() {
+            currentWallet.rescanBlockchainAsync();
+            appWindow.showStatusMessage(qsTr("Rescanning wallet. This can take a few minutes."), 6);
+        }
+        confirmationDialog.onRejectedCallback = null;
+        confirmationDialog.open();
     }
 
     function onWalletRefresh() {
@@ -913,6 +936,9 @@ ApplicationWindow {
             console.error("Can't create transaction: ", transaction.errorString);
             if (currentWallet.connected() == Wallet.ConnectionStatus_WrongVersion) {
                 txConfirmationPopup.errorText.text  = qsTr("Can't create transaction: Wrong daemon version: ") + transaction.errorString
+            } else if (transaction.errorString.indexOf("full rescan required") !== -1) {
+                txConfirmationPopup.errorText.text  = qsTr("Can't send yet: this wallet needs a one-time full rescan.") + translationManager.emptyString
+                fundRescanPromptShown = false; // ask again after the next refresh
             } else {
                 txConfirmationPopup.errorText.text  = qsTr("Can't create transaction: ") + transaction.errorString
             }

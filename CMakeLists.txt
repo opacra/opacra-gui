@@ -19,7 +19,7 @@ endif()
 # Opacra Wallet version (based on Monero GUI v0.18.5.4)
 set(VERSION_MAJOR "1")
 set(VERSION_MINOR "0")
-set(VERSION_REVISION "0")
+set(VERSION_REVISION "1")
 set(VERSION "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_REVISION}")
 
 option(STATIC "Link libraries statically, requires static Qt")
