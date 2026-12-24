@@ -251,7 +251,7 @@ Rectangle{
 
         MoneroComponents.WarningBox {
             Layout.topMargin: 46
-            text: qsTr("To find a remote node, type 'Opacra remote node' into your favorite search engine. Please ensure the node is run by a trusted third-party.") + translationManager.emptyString
+            text: qsTr("Only use a remote node run by someone you trust. Don't pick one from a search result.") + translationManager.emptyString
             visible: persistentSettings.useRemoteNode
         }
 
