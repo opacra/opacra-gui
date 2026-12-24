@@ -811,6 +811,8 @@ ApplicationWindow {
     }
 
     function onRescanBlockchainFinished(ok, error) {
+        if (!currentWallet) // late message from a wallet that has just been closed
+            return;
         middlePanel.rescanView.running = "";
         if (ok) {
             appWindow.showStatusMessage(qsTr("Full rescan finished"), 5);
@@ -820,6 +822,8 @@ ApplicationWindow {
     }
 
     function onRescanSpentFinished(ok, error) {
+        if (!currentWallet) // late message from a wallet that has just been closed
+            return;
         middlePanel.rescanView.running = "";
         if (ok) {
             appWindow.showStatusMessage(qsTr("Balance refreshed"), 5);
@@ -924,6 +928,8 @@ ApplicationWindow {
     }
 
     function onWalletMoneyReceived(txId, amount) {
+        if (!currentWallet) // late message from a wallet that has just been closed
+            return;
         // refresh transaction history here
         console.log("Confirmed money found")
         // history refresh is handled by walletUpdated
@@ -935,6 +941,8 @@ ApplicationWindow {
     }
 
     function onWalletUnconfirmedMoneyReceived(txId, amount) {
+        if (!currentWallet) // late message from a wallet that has just been closed
+            return;
         // refresh history
         console.log("unconfirmed money found")
         currentWallet.history.refresh(currentWallet.currentSubaddressAccount);
@@ -944,6 +952,8 @@ ApplicationWindow {
     }
 
     function onWalletMoneySent(txId, amount) {
+        if (!currentWallet) // late message from a wallet that has just been closed
+            return;
         // refresh transaction history here
         console.log("monero sent found")
         currentWallet.history.refresh(currentWallet.currentSubaddressAccount); // this will refresh model
