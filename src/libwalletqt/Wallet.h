@@ -348,11 +348,12 @@ public:
     Q_INVOKABLE QString checkSpendProof(const QString &txid, const QString &message, const QString &signature) const;
     Q_INVOKABLE QString getReserveProof(bool all, quint32 account_index, const QString &amount, const QString &message) const;
     Q_INVOKABLE QString checkReserveProof(const QString &address, const QString &message, const QString &signature) const;
-    // Rescan spent outputs
-    Q_INVOKABLE bool rescanSpent();
+    //! quick check of which coins are spent; needs a trusted daemon. Answers with rescanSpentFinished
+    Q_INVOKABLE void rescanSpentAsync();
     //! true when the wallet must rescan the blockchain once before it can send (Opacra v1.0.2)
     Q_INVOKABLE bool needsFullRescan();
-    //! full (soft) rescan from the start of the chain; keeps tx keys and notes
+    //! full (soft) rescan from the start of the chain; keeps tx keys and notes.
+    //! Answers with rescanBlockchainFinished
     Q_INVOKABLE void rescanBlockchainAsync();
 
     // check if fork rules should be used
@@ -407,6 +408,8 @@ signals:
     void deviceButtonRequest(quint64 buttonCode);
     void deviceButtonPressed();
     void walletPassphraseNeeded(bool onDevice);
+    void rescanSpentFinished(bool ok, const QString &error);
+    void rescanBlockchainFinished(bool ok, const QString &error);
     void transactionCommitted(bool status, PendingTransaction *t, const QStringList& txid);
     void heightRefreshed(quint64 walletHeight, quint64 daemonHeight, quint64 targetHeight) const;
     void deviceShowAddressShowed();

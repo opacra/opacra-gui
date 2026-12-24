@@ -57,6 +57,8 @@ Rectangle {
     property Receive receiveView: Receive { }
     property Merchant merchantView: Merchant { }
     property History historyView: History { }
+    property Mining miningView: Mining { }
+    property Rescan rescanView: Rescan { }
     property Advanced advancedView: Advanced { }
     property Settings settingsView: Settings { }
     property AddressBook addressBookView: AddressBook { }
@@ -143,6 +145,14 @@ Rectangle {
                 name: "AddressBook"
                 PropertyChanges { target: root; currentView: addressBookView }
                 PropertyChanges { target: mainFlickable; contentHeight: addressBookView.addressbookHeight + 80 }
+            }, State {
+                name: "Mining"
+                PropertyChanges { target: root; currentView: miningView }
+                PropertyChanges { target: mainFlickable; contentHeight: miningView.miningHeight + 80 }
+            }, State {
+                name: "Rescan"
+                PropertyChanges { target: root; currentView: rescanView }
+                PropertyChanges { target: mainFlickable; contentHeight: rescanView.rescanHeight + 80 }
             }, State {
                 name: "Advanced"
                 PropertyChanges { target: root; currentView: advancedView }

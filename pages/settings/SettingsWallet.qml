@@ -99,31 +99,13 @@ Rectangle {
         }
 
         MoneroComponents.SettingsListItem {
-            enabled: leftPanel.progressBar.fillLevel == 100
             iconText: FontAwesome.repeat
             description: qsTr("Use this feature if you think the shown balance is not accurate.") + translationManager.emptyString
             title: qsTr("Rescan wallet balance") + translationManager.emptyString
-            visible: appWindow.walletMode >= 2
 
             onClicked: {
-                if (!currentWallet.rescanSpent()) {
-                    console.error("Error: ", currentWallet.errorString);
-                    informationPopup.title = qsTr("Error") + translationManager.emptyString;
-                    if (currentWallet.errorString == "Rescan spent can only be used with a trusted daemon") {
-                        informationPopup.text = qsTr("Error: ") + qsTr("Rescan spent can only be used with a trusted remote node. If you trust the current node you are connected to (%1), you can mark it as trusted in Settings > Node page.").arg(remoteNodesModel.currentRemoteNode().address) + translationManager.emptyString;
-                    } else {
-                        informationPopup.text = qsTr("Error: ") + currentWallet.errorString;
-                    }
-                    informationPopup.icon  = StandardIcon.Critical
-                    informationPopup.onCloseCallback = null
-                    informationPopup.open();
-                } else {
-                    informationPopup.title = qsTr("Information") + translationManager.emptyString
-                    informationPopup.text  = qsTr("Successfully rescanned spent outputs.") + translationManager.emptyString
-                    informationPopup.icon  = StandardIcon.Information
-                    informationPopup.onCloseCallback = null
-                    informationPopup.open();
-                }
+                middlePanel.flickable.contentY = 0;
+                appWindow.showPageRequest("Rescan");
             }
         }
 

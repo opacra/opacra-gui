@@ -1101,28 +1101,50 @@ bool Wallet::needsFullRescan()
 void Wallet::rescanBlockchainAsync()
 {
     m_scheduler.run([this] {
-        refreshingSet(true);
-        const auto cleanup = sg::make_scope_guard([this]() noexcept {
-            refreshingSet(false);
-        });
         bool result = false;
+        QString error;
         {
+            refreshingSet(true);
+            const auto cleanup = sg::make_scope_guard([this]() noexcept {
+                refreshingSet(false);
+            });
             QMutexLocker locker(&m_asyncMutex);
-            result = m_walletImpl->rescanBlockchain();
-            m_history->refresh(currentSubaddressAccount());
-            m_subaddress->refresh(currentSubaddressAccount());
-            m_subaddressAccount->getAll();
+            // Without a node the wallet library drops the request and still reports success
+            if (m_walletImpl->connected() != Monero::Wallet::ConnectionStatus_Connected)
+            {
+                error = tr("The wallet isn't connected to a node.");
+            }
+            else
+            {
+                result = m_walletImpl->rescanBlockchain();
+                if (!result)
+                    error = QString::fromStdString(m_walletImpl->errorString());
+                m_history->refresh(currentSubaddressAccount());
+                m_subaddress->refresh(currentSubaddressAccount());
+                m_subaddressAccount->getAll();
+            }
         }
         if (result)
             emit updated();
+        emit rescanBlockchainFinished(result, error);
     });
 }
 
-bool Wallet::rescanSpent()
+void Wallet::rescanSpentAsync()
 {
-    QMutexLocker locker(&m_asyncMutex);
-
-    return m_walletImpl->rescanSpent();
+    m_scheduler.run([this] {
+        bool result = false;
+        QString error;
+        {
+            QMutexLocker locker(&m_asyncMutex);
+            result = m_walletImpl->rescanSpent();
+            if (!result)
+                error = QString::fromStdString(m_walletImpl->errorString());
+        }
+        if (result)
+            emit updated();
+        emit rescanSpentFinished(result, error);
+    });
 }
 
 bool Wallet::useForkRules(quint8 required_version, quint64 earlyBlocks) const

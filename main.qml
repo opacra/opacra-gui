@@ -170,6 +170,8 @@ ApplicationWindow {
         else if(seq === "Ctrl+H") middlePanel.state = "History"
         else if(seq === "Ctrl+B") middlePanel.state = "AddressBook"
         else if(seq === "Ctrl+E") middlePanel.state = "Settings"
+        else if(seq === "Ctrl+M" && appWindow.walletMode >= 2 && !isAndroid) middlePanel.state = "Mining"
+        else if(seq === "Ctrl+N") middlePanel.state = "Rescan"
         else if(seq === "Ctrl+D") middlePanel.state = "Advanced"
         else if(seq === "Ctrl+T") middlePanel.state = "Account"
         else if(seq === "Ctrl+Tab" || seq === "Alt+Tab") {
@@ -188,7 +190,9 @@ ApplicationWindow {
             else if(middlePanel.state === "Transfer") middlePanel.state = "AddressBook"
             else if(middlePanel.state === "AddressBook") middlePanel.state = "Receive"
             else if(middlePanel.state === "Receive") middlePanel.state = "History"
-            else if(middlePanel.state === "History") middlePanel.state = "Advanced"
+            else if(middlePanel.state === "History") middlePanel.state = appWindow.walletMode >= 2 && !isAndroid ? "Mining" : "Rescan"
+            else if(middlePanel.state === "Mining") middlePanel.state = "Rescan"
+            else if(middlePanel.state === "Rescan") middlePanel.state = "Advanced"
             else if(middlePanel.state === "Advanced") middlePanel.state = "Settings"
         } else if(seq === "Ctrl+Shift+Backtab" || seq === "Alt+Shift+Backtab") {
             /*
@@ -202,7 +206,9 @@ ApplicationWindow {
             else if(middlePanel.state === "Receive") middlePanel.state = "Transfer"
             */
             if(middlePanel.state === "Settings") middlePanel.state = "Advanced"
-            else if(middlePanel.state === "Advanced") middlePanel.state = "History"
+            else if(middlePanel.state === "Advanced") middlePanel.state = "Rescan"
+            else if(middlePanel.state === "Rescan") middlePanel.state = appWindow.walletMode >= 2 && !isAndroid ? "Mining" : "History"
+            else if(middlePanel.state === "Mining") middlePanel.state = "History"
             else if(middlePanel.state === "History") middlePanel.state = "Receive"
             else if(middlePanel.state === "Receive") middlePanel.state = "AddressBook"
             else if(middlePanel.state === "AddressBook") middlePanel.state = "Transfer"
@@ -316,6 +322,8 @@ ApplicationWindow {
         currentWallet.deviceButtonPressed.disconnect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.disconnect(onWalletPassphraseNeededWallet);
         currentWallet.transactionCommitted.disconnect(onTransactionCommitted);
+        currentWallet.rescanSpentFinished.disconnect(onRescanSpentFinished);
+        currentWallet.rescanBlockchainFinished.disconnect(onRescanBlockchainFinished);
         middlePanel.paymentClicked.disconnect(handlePayment);
         middlePanel.sweepUnmixableClicked.disconnect(handleSweepUnmixable);
         middlePanel.getProofClicked.disconnect(handleGetProof);
@@ -367,6 +375,8 @@ ApplicationWindow {
         currentWallet.deviceButtonPressed.connect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.connect(onWalletPassphraseNeededWallet);
         currentWallet.transactionCommitted.connect(onTransactionCommitted);
+        currentWallet.rescanSpentFinished.connect(onRescanSpentFinished);
+        currentWallet.rescanBlockchainFinished.connect(onRescanBlockchainFinished);
         currentWallet.proxyAddress = Qt.binding(persistentSettings.getWalletProxyAddress);
         middlePanel.paymentClicked.connect(handlePayment);
         middlePanel.sweepUnmixableClicked.connect(handleSweepUnmixable);
@@ -486,7 +496,7 @@ ApplicationWindow {
 
             // check if daemon was already mining and add mining logo if true
             if (!persistentSettings.useRemoteNode || persistentSettings.allowRemoteNodeMining) {
-                middlePanel.advancedView.miningView.update();
+                middlePanel.miningView.update();
             }
         }
     }
@@ -788,11 +798,43 @@ ApplicationWindow {
         confirmationDialog.okText = qsTr("Rescan now") + translationManager.emptyString;
         confirmationDialog.cancelText = qsTr("Later") + translationManager.emptyString;
         confirmationDialog.onAcceptedCallback = function() {
-            currentWallet.rescanBlockchainAsync();
-            appWindow.showStatusMessage(qsTr("Rescanning wallet. This can take a few minutes."), 6);
+            startFullRescan();
         }
         confirmationDialog.onRejectedCallback = null;
         confirmationDialog.open();
+    }
+
+    function startFullRescan() {
+        middlePanel.rescanView.running = "full";
+        currentWallet.rescanBlockchainAsync();
+        appWindow.showStatusMessage(qsTr("Rescanning wallet. This can take a few minutes."), 6);
+    }
+
+    function onRescanBlockchainFinished(ok, error) {
+        middlePanel.rescanView.running = "";
+        if (ok) {
+            appWindow.showStatusMessage(qsTr("Full rescan finished"), 5);
+        } else {
+            showRescanError(error);
+        }
+    }
+
+    function onRescanSpentFinished(ok, error) {
+        middlePanel.rescanView.running = "";
+        if (ok) {
+            appWindow.showStatusMessage(qsTr("Balance refreshed"), 5);
+        } else {
+            showRescanError(error);
+        }
+    }
+
+    function showRescanError(error) {
+        console.error("Rescan failed: ", error);
+        informationPopup.title = qsTr("The rescan didn't finish") + translationManager.emptyString;
+        informationPopup.text = qsTr("Your coins are safe. Check that the wallet is connected and synchronized, then try again.") + "\n\n" + error;
+        informationPopup.icon = StandardIcon.Critical;
+        informationPopup.onCloseCallback = null;
+        informationPopup.open();
     }
 
     function onWalletRefresh() {
@@ -855,10 +897,10 @@ ApplicationWindow {
         currentWallet.startRefresh();
         informationPopup.title = qsTr("Daemon failed to start") + translationManager.emptyString;
         informationPopup.text  = error + ".\n\n" + qsTr("Please check your wallet and daemon log for errors. You can also try to start %1 manually.").arg((isWindows)? "opacrad.exe" : "opacrad")
-        if (middlePanel.advancedView.miningView.stopMiningEnabled == true) {
+        if (middlePanel.miningView.stopMiningEnabled == true) {
             walletManager.stopMining()
             p2poolManager.exit()
-            middlePanel.advancedView.miningView.update()
+            middlePanel.miningView.update()
             informationPopup.text += qsTr("\n\nExiting p2pool. Please check that port 18083 is available.") + translationManager.emptyString;
         }
         informationPopup.icon  = StandardIcon.Critical
@@ -1261,6 +1303,7 @@ ApplicationWindow {
             middlePanel.receiveView.clearFields();
             middlePanel.historyView.clearFields();
             middlePanel.advancedView.clearFields();
+            middlePanel.rescanView.clearFields();
             // disable timers
             userInActivityTimer.running = false;
         });
@@ -1978,6 +2021,18 @@ ApplicationWindow {
 
                 onAddressBookClicked: {
                     middlePanel.state = "AddressBook";
+                    middlePanel.flickable.contentY = 0;
+                    updateBalance();
+                }
+
+                onMiningClicked: {
+                    middlePanel.state = "Mining";
+                    middlePanel.flickable.contentY = 0;
+                    updateBalance();
+                }
+
+                onRescanClicked: {
+                    middlePanel.state = "Rescan";
                     middlePanel.flickable.contentY = 0;
                     updateBalance();
                 }

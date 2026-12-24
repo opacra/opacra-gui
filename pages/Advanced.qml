@@ -39,7 +39,6 @@ ColumnLayout {
     Layout.preferredHeight: 900
     spacing: 0
     property int panelHeight: 900
-    property alias miningView: stateView.miningView
     property alias signView: stateView.signView
     property alias prooveView: stateView.prooveView
     property alias state: stateView.state
@@ -50,12 +49,6 @@ ColumnLayout {
         Layout.topMargin: height
         Layout.bottomMargin: height
 
-        MoneroComponents.NavbarItem {
-            active: state == "Mining"
-            text: qsTr("Mining") + translationManager.emptyString
-            onSelected: state = "Mining"
-            visible: !isAndroid
-        }
         MoneroComponents.NavbarItem {
             active: state == "Prove"
             text: qsTr("Prove/check") + translationManager.emptyString
@@ -78,14 +71,13 @@ ColumnLayout {
         id: stateView
         property Item currentView
         property Item previousView
-        property Mining miningView: Mining { }
         property TxKey prooveView: TxKey { }
         property SharedRingDB sharedRingDBView: SharedRingDB { }
         property Sign signView: Sign { }
         Layout.fillWidth: true
         Layout.preferredHeight: panelHeight
         color: "transparent"
-        state: isAndroid ? "Prove" : "Mining"
+        state: "Prove"
 
         onCurrentViewChanged: {
             if (previousView) {
@@ -104,10 +96,6 @@ ColumnLayout {
 
         states: [
             State {
-                name: "Mining"
-                PropertyChanges { target: stateView; currentView: stateView.miningView }
-                PropertyChanges { target: root; panelHeight: stateView.miningView.miningHeight + 140 }
-            }, State {
                 name: "Prove"
                 PropertyChanges { target: stateView; currentView: stateView.prooveView }
                 PropertyChanges { target: root; panelHeight: stateView.prooveView.txkeyHeight + 140 }
@@ -124,7 +112,7 @@ ColumnLayout {
 
         StackView {
             id: stackView
-            initialItem: isAndroid ? stateView.prooveView : stateView.miningView
+            initialItem: stateView.prooveView
             anchors.fill: parent
             clip: false // otherwise animation will affect left panel
 

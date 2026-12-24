@@ -58,6 +58,8 @@ Rectangle {
     signal historyClicked()
     signal transferClicked()
     signal receiveClicked()
+    signal miningClicked()
+    signal rescanClicked()
     signal advancedClicked()
     signal settingsClicked()
     signal addressBookClicked()
@@ -70,6 +72,8 @@ Rectangle {
         else if(pos === "Receive")  menuColumn.previousButton = receiveButton
         else if(pos === "AddressBook") menuColumn.previousButton = addressBookButton
         else if(pos === "Settings") menuColumn.previousButton = settingsButton
+        else if(pos === "Mining") menuColumn.previousButton = miningButton
+        else if(pos === "Rescan") menuColumn.previousButton = rescanButton
         else if(pos === "Advanced") menuColumn.previousButton = advancedButton
         else if(pos === "Account") menuColumn.previousButton = accountButton
         menuColumn.previousButton.checked = true
@@ -458,6 +462,49 @@ Rectangle {
 
             MoneroComponents.MenuButtonDivider {
                 visible: historyButton.present
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 20
+            }
+
+            // ------------- Mining tab ---------------
+            MoneroComponents.MenuButton {
+                id: miningButton
+                visible: appWindow.walletMode >= 2 && !isAndroid
+                anchors.left: parent.left
+                anchors.right: parent.right
+                text: qsTr("Mining") + translationManager.emptyString
+                symbol: (isMac ? "⌃" : qsTr("Ctrl+")) + "M" + translationManager.emptyString
+                onClicked: {
+                    parent.previousButton.checked = false
+                    parent.previousButton = miningButton
+                    panel.miningClicked()
+                }
+            }
+
+            MoneroComponents.MenuButtonDivider {
+                visible: miningButton.present && miningButton.visible
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 20
+            }
+
+            // ------------- Rescan tab ---------------
+            MoneroComponents.MenuButton {
+                id: rescanButton
+                anchors.left: parent.left
+                anchors.right: parent.right
+                text: qsTr("Rescan") + translationManager.emptyString
+                symbol: (isMac ? "⌃" : qsTr("Ctrl+")) + "N" + translationManager.emptyString
+                onClicked: {
+                    parent.previousButton.checked = false
+                    parent.previousButton = rescanButton
+                    panel.rescanClicked()
+                }
+            }
+
+            MoneroComponents.MenuButtonDivider {
+                visible: rescanButton.present
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.leftMargin: 20
