@@ -35,8 +35,9 @@ below Opacra's own commits.
 
 ## Status
 
-Version 1.0.2 (in preparation), with Opacra core v1.0.3: Mining and Rescan have their own menu
-items, a failed rescan is reported, and the recovery sheet is Opacra's own. Since version 1.0.1 the wallet keeps its own record of the
+Version 1.0.2 (in preparation), with Opacra core v1.0.2: a simple mining page with one Start button and
+three power levels, Mining and Rescan have their own menu items, a failed rescan or restore is explained,
+and the recovery sheet is Opacra's own. Since version 1.0.1 the wallet keeps its own record of the
 development fund's outputs, built from block data, and never uses them as decoys, even if
 the node it connects to gives wrong information. A wallet made by an earlier version needs
 one full rescan before it can send: the wallet offers it when the wallet is opened ("Rescan

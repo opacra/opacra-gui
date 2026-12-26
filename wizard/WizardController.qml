@@ -420,7 +420,13 @@ Rectangle {
             wizardController.walletOptionsIsRecovering = true;
         } else {
             console.log(wallet.errorString)
-            appWindow.showStatusMessage(qsTr(wallet.errorString), 5);
+            informationPopup.title = qsTr("Wallet not restored") + translationManager.emptyString;
+            informationPopup.text = (wizardController.walletRestoreMode === 'seed'
+                ? qsTr("These 25 words don't fit together, so at least one is wrong or in the wrong place. Check each word and the order against your paper, then try again.")
+                : qsTr("These keys don't work: %1").arg(wallet.errorString)) + translationManager.emptyString;
+            informationPopup.icon = StandardIcon.Critical;
+            informationPopup.onCloseCallback = null;
+            informationPopup.open();
             walletManager.closeWallet();
         }
         return success;

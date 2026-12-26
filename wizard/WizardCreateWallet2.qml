@@ -59,7 +59,7 @@ Rectangle {
             when: typeof currentWallet != "undefined" && wizardStateView.state == "wizardCreateWallet2"
             PropertyChanges { target: header; title: qsTr("Verify your recovery phrase") + translationManager.emptyString }
             PropertyChanges { target: header; imageIcon: wizardController.layoutScale != 4 ? (MoneroComponents.Style.blackTheme ? "qrc:///images/verify.png" : "qrc:///images/verify-white.png") : "" }
-            PropertyChanges { target: header; subtitle: qsTr("Please confirm that you have written down your recover phrase by filling in the five blank fields with the correct words. If you have not written down your recovery phrase on a piece of paper, click on the Previous button and write it down right now!") + translationManager.emptyString}
+            PropertyChanges { target: header; subtitle: qsTr("Please confirm that you have written down your recovery phrase by filling in the five blank fields with the correct words. If you have not written down your recovery phrase on a piece of paper, click on the Previous button and write it down right now!") + translationManager.emptyString}
             PropertyChanges { target: walletCreationDate; opacity: 0; enabled: false}
             PropertyChanges { target: walletCreationDateValue; opacity: 0; enabled: false}
             PropertyChanges { target: walletRestoreHeight; opacity: 0; enabled: false}

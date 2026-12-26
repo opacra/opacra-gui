@@ -39,7 +39,15 @@ Rectangle {
     id: root
     color: "transparent"
     property alias miningHeight: mainLayout.height
-    readonly property bool stopMiningEnabled: appWindow.isMining
+    // the node is stopping or starting its miner right now
+    property bool changing: false
+    // what the person asked for last; settled once the node has done it
+    property bool wanted: false
+    property bool changeAgain: false
+    // the node mines, but to the address of a wallet that was open before
+    property bool otherWallet: false
+    readonly property bool active: changing ? wanted : appWindow.isMining
+    readonly property bool stopMiningEnabled: active
     readonly property bool localNode: !persistentSettings.useRemoteNode
     readonly property bool ready: localNode && !appWindow.disconnected && appWindow.daemonSynced
     // the person pressed Start while the node was still catching up
@@ -60,16 +68,18 @@ Rectangle {
     }
 
     function hashrateText() {
-        if (!appWindow.isMining)
+        if (changing && !wanted)
+            return qsTr("Stopping");
+        if (!active)
             return "-";
         if (!(hashrate > 0))
-            return persistentSettings.allow_background_mining ? qsTr("Waiting for your PC to be idle") : qsTr("Starting");
+            return persistentSettings.allow_background_mining ? qsTr("Paused, PC in use") : qsTr("Starting");
         return hashrate >= 1000 ? qsTr("%1 kH/s").arg((hashrate / 1000).toFixed(2)) : qsTr("%1 H/s").arg(Math.round(hashrate));
     }
 
     // average time between your blocks = difficulty / your hashrate
     function blockTimeText() {
-        if (!appWindow.isMining || !(hashrate > 0) || !(difficulty > 0))
+        if (!active || !(hashrate > 0) || !(difficulty > 0))
             return "-";
         var minutes = difficulty / hashrate / 60;
         if (minutes < 1.5) return qsTr("minute");
@@ -85,18 +95,42 @@ Rectangle {
             return;
         }
         startWhenReady = false;
-        if (walletManager.startMining(appWindow.currentWallet.address(0, 0), threads, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery)) {
-            hashrate = 0;
-            appWindow.isMining = true;
-            update();
-        } else {
-            miningError();
-        }
+        wanted = true;
+        change();
     }
 
     function stop() {
         startWhenReady = false;
-        walletManager.stopMining();
+        wanted = false;
+        change();
+    }
+
+    // One change at a time. A click during a change is kept and done right after it.
+    function change() {
+        hashrate = 0;
+        if (changing) {
+            changeAgain = true;
+            return;
+        }
+        changing = true;
+        changeAgain = false;
+        walletManager.setMiningAsync(currentWallet ? currentWallet.address(0, 0) : "", wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
+    }
+
+    function onMiningChanged(success) {
+        changing = false;
+        if (!currentWallet) {
+            changeAgain = false;
+            return;
+        }
+        if (changeAgain) {
+            change();
+            return;
+        }
+        if (success)
+            appWindow.isMining = wanted;
+        else if (wanted)
+            miningError();
         update();
     }
 
@@ -109,14 +143,13 @@ Rectangle {
 
     // new settings only count from the next start
     function restart() {
-        if (appWindow.isMining) {
-            walletManager.stopMining();
+        if (active)
             start();
-        }
     }
 
     function clearFields() {
         startWhenReady = false;
+        otherWallet = false;
         hashrate = 0;
         difficulty = 0;
     }
@@ -125,10 +158,14 @@ Rectangle {
         walletManager.miningStatusAsync();
     }
 
-    function onMiningStatus(isMining) {
+    function onMiningStatus(isMining, nodeHashrate, nodeDifficulty, address) {
+        // while a change is running the node's answer is already out of date
+        if (changing)
+            return;
         appWindow.isMining = isMining;
-        hashrate = isMining ? walletManager.miningHashRate() : 0;
-        difficulty = isMining ? walletManager.networkDifficulty() : 0;
+        hashrate = nodeHashrate;
+        difficulty = nodeDifficulty;
+        otherWallet = isMining && !!currentWallet && address !== "" && address !== currentWallet.address(0, 0);
         if (startWhenReady && ready) {
             if (isMining)
                 startWhenReady = false;
@@ -194,6 +231,11 @@ Rectangle {
                 : (root.startWhenReady
                     ? qsTr("Your wallet is still catching up with the network. Mining starts by itself when it's done. Keep the wallet open.")
                     : qsTr("Your wallet is still catching up with the network. You can press Start now, and mining begins when it's done."))) + translationManager.emptyString
+        }
+
+        MoneroComponents.WarningBox {
+            visible: root.otherWallet && root.active && !root.changing
+            text: qsTr("Your node is mining to another wallet you had open before. Press Stop, then Start, to mine to this one.") + translationManager.emptyString
         }
 
         GridLayout {
@@ -278,9 +320,9 @@ Rectangle {
             height: 52
             fontSize: 18
             enabled: root.localNode
-            primary: !appWindow.isMining && !root.startWhenReady
-            text: (appWindow.isMining ? qsTr("Stop mining") : root.startWhenReady ? qsTr("Waiting to start. Cancel") : qsTr("Start mining")) + translationManager.emptyString
-            onClicked: appWindow.isMining || root.startWhenReady ? root.stop() : root.start()
+            primary: !root.active && !root.startWhenReady
+            text: (root.active ? qsTr("Stop mining") : root.startWhenReady ? qsTr("Waiting to start. Cancel") : qsTr("Start mining")) + translationManager.emptyString
+            onClicked: root.active || root.startWhenReady ? root.stop() : root.start()
         }
 
         GridLayout {
@@ -406,5 +448,6 @@ Rectangle {
         // never carried over from an older build
         persistentSettings.allow_p2pool_mining = false;
         walletManager.miningStatus.connect(onMiningStatus);
+        walletManager.miningChanged.connect(onMiningChanged);
     }
 }

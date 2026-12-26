@@ -35,6 +35,7 @@
 #include <QGuiApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QDir>
 #include <QDebug>
 #include <QUrl>
@@ -43,6 +44,7 @@
 #include <QMutexLocker>
 #include <QString>
 
+#include "qt/network.h"
 #include "qt/updater.h"
 #include "qt/ScopeGuard.h"
 
@@ -316,6 +318,10 @@ QString WalletManager::paymentIdFromAddress(const QString &address, NetworkType:
 
 void WalletManager::setDaemonAddressAsync(const QString &address)
 {
+    {
+        QMutexLocker locker(&m_daemonAddressMutex);
+        m_daemonAddress = address;
+    }
     m_scheduler.run([this, address] {
         m_pimpl->setDaemonAddress(address.toStdString());
     });
@@ -346,36 +352,90 @@ double WalletManager::miningHashRate() const
     return m_pimpl->miningHashRate();
 }
 
-bool WalletManager::isMining() const
+// One request to the node with its own connection, so that a slow answer never holds up the wallet's other calls.
+bool WalletManager::nodeRequest(const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
 {
+    std::string address;
     {
-        QMutexLocker locker(&m_mutex);
-        if (m_currentWallet == nullptr || !m_currentWallet->connected())
+        QMutexLocker locker(&m_daemonAddressMutex);
+        address = m_daemonAddress.toStdString();
+    }
+    const auto client = std::make_shared<net::http::client>();
+    if (address.empty() || !client->set_server(address, boost::none))
+    {
+        return false;
+    }
+
+    const bool slow = timeoutSeconds > 15;
+    if (slow)
+    {
+        QMutexLocker locker(&m_interruptMiningChangeMutex);
+        if (m_shuttingDown)
         {
             return false;
         }
+        m_interruptMiningChange = [client] { client->shutdown(); };
     }
+    const auto cleanup = sg::make_scope_guard([this, slow]() noexcept {
+        if (slow)
+        {
+            QMutexLocker locker(&m_interruptMiningChangeMutex);
+            m_interruptMiningChange = nullptr;
+        }
+    });
 
-    return m_pimpl->isMining();
+    const std::string body = QJsonDocument(request).toJson(QJsonDocument::Compact).toStdString();
+    const epee::net_utils::http::http_response_info *info = nullptr;
+    epee::net_utils::http::fields_list headers;
+    headers.push_back(std::make_pair("Content-Type", "application/json; charset=utf-8"));
+    if (!client->invoke(uri, "POST", body, std::chrono::seconds(timeoutSeconds), std::addressof(info), headers)
+        || info == nullptr || info->m_response_code != 200)
+    {
+        return false;
+    }
+    response = QJsonDocument::fromJson(QByteArray::fromStdString(info->m_body)).object();
+    return true;
 }
 
 void WalletManager::miningStatusAsync()
 {
+    {
+        QMutexLocker locker(&m_mutex);
+        if (m_currentWallet == nullptr)
+        {
+            return;
+        }
+    }
     m_scheduler.run([this] {
-        emit miningStatus(isMining());
+        QJsonObject response;
+        const bool active = nodeRequest("/mining_status", {}, 10, response) && response["active"].toBool();
+        emit miningStatus(active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
     });
 }
 
-bool WalletManager::startMining(const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
+void WalletManager::setMiningAsync(const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
 {
-    if(threads == 0)
-        threads = 1;
-    return m_pimpl->startMining(address.toStdString(), threads, backgroundMining, ignoreBattery);
-}
-
-bool WalletManager::stopMining()
-{
-    return m_pimpl->stopMining();
+    m_scheduler.run([this, address, threads, backgroundMining, ignoreBattery] {
+        // The node answers once every miner thread has ended. A thread that is still preparing
+        // its memory ends only after that, which takes up to a minute or two on a slow computer.
+        QJsonObject response;
+        bool success = nodeRequest("/stop_mining", {}, 300, response);
+        if (success && threads > 0)
+        {
+            const QJsonObject request{
+                {"miner_address", address},
+                {"threads_count", static_cast<int>(threads)},
+                {"do_background_mining", backgroundMining},
+                {"ignore_battery", ignoreBattery},
+            };
+            success = nodeRequest("/start_mining", request, 60, response) && response["status"].toString() == "OK";
+            if (!success)
+            {
+                qWarning() << "The node didn't start mining:" << response["status"].toString();
+            }
+        }
+        emit miningChanged(success);
+    });
 }
 
 bool WalletManager::localDaemonSynced() const
@@ -574,6 +634,14 @@ WalletManager::WalletManager(QObject *parent)
 
 WalletManager::~WalletManager()
 {
+    {
+        QMutexLocker locker(&m_interruptMiningChangeMutex);
+        m_shuttingDown = true;
+        if (m_interruptMiningChange)
+        {
+            m_interruptMiningChange();
+        }
+    }
     m_scheduler.shutdownWaitForFinished();
 }
 
