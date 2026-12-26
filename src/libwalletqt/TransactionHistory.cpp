@@ -93,6 +93,7 @@ void TransactionHistory::refresh(quint32 accountIndex)
 
     emit refreshStarted();
 
+    int minedBlocks = 0;
     {
         QWriteLocker locker(&m_lock);
 
@@ -105,6 +106,10 @@ void TransactionHistory::refresh(quint32 accountIndex)
 
         m_pimpl->refresh();
         for (const auto i : m_pimpl->getAll()) {
+            // mining always pays the main address, whichever account is open
+            if (i->isCoinbase() && i->subaddrAccount() == 0) {
+                ++minedBlocks;
+            }
             if (i->subaddrAccount() != accountIndex) {
                 continue;
             }
@@ -131,6 +136,11 @@ void TransactionHistory::refresh(quint32 accountIndex)
     }
 
     emit refreshFinished();
+
+    if (m_minedBlocks != minedBlocks) {
+        m_minedBlocks = minedBlocks;
+        emit minedBlocksChanged();
+    }
 
     if (m_firstDateTime != firstDateTime) {
         m_firstDateTime = firstDateTime;
@@ -169,9 +179,14 @@ bool TransactionHistory::TransactionHistory::locked() const
     return m_locked;
 }
 
+int TransactionHistory::minedBlocks() const
+{
+    return m_minedBlocks;
+}
+
 
 TransactionHistory::TransactionHistory(Monero::TransactionHistory *pimpl, QObject *parent)
-    : QObject(parent), m_pimpl(pimpl), m_minutesToUnlock(0), m_locked(false)
+    : QObject(parent), m_pimpl(pimpl), m_minutesToUnlock(0), m_locked(false), m_minedBlocks(0)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
     m_firstDateTime = QDate(2026, 10, 26).startOfDay();

@@ -50,6 +50,8 @@ class TransactionHistory : public QObject
     Q_PROPERTY(QDateTime lastDateTime READ lastDateTime NOTIFY lastDateTimeChanged)
     Q_PROPERTY(int minutesToUnlock READ minutesToUnlock)
     Q_PROPERTY(bool locked READ locked)
+    // Opacra: blocks this wallet has mined to its main address
+    Q_PROPERTY(int minedBlocks READ minedBlocks NOTIFY minedBlocksChanged)
 
 public:
     Q_INVOKABLE bool transaction(int index, std::function<void (TransactionInfo &)> callback);
@@ -61,12 +63,14 @@ public:
     QDateTime lastDateTime() const;
     quint64 minutesToUnlock() const;
     bool locked() const;
+    int minedBlocks() const;
 
 signals:
     void refreshStarted() const;
     void refreshFinished() const;
     void firstDateTimeChanged() const;
     void lastDateTimeChanged() const;
+    void minedBlocksChanged() const;
 
 public slots:
 
@@ -84,6 +88,7 @@ private:
     mutable int m_minutesToUnlock;
     // history contains locked transfers
     mutable bool m_locked;
+    int m_minedBlocks;
 
 };
 

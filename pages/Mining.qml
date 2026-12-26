@@ -26,576 +26,122 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-import QtQml.Models 2.2
 import QtQuick 2.9
 import QtQuick.Layouts 1.1
 import QtQuick.Dialogs 1.2
-import "../components" as MoneroComponents
-import moneroComponents.Wallet 1.0
-import moneroComponents.P2PoolManager 1.0
-import moneroComponents.DaemonManager 1.0
+import FontAwesome 1.0
 
+import "../components" as MoneroComponents
+import "../components/effects" as MoneroEffects
+
+// Opacra: solo mining with one button. The node does the mining; the reward goes to the wallet's main address.
 Rectangle {
     id: root
     color: "transparent"
     property alias miningHeight: mainLayout.height
-    property double currentHashRate: 0
-    property int threads: idealThreadCount / 2
-    property alias stopMiningEnabled: stopSoloMinerButton.enabled
-    property string args: ""
-    ColumnLayout {
-        id: mainLayout
-        Layout.fillWidth: true
-        anchors.margins: 20
-        anchors.topMargin: 40
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.right: parent.right
-        spacing: 20
+    readonly property bool stopMiningEnabled: appWindow.isMining
+    readonly property bool localNode: !persistentSettings.useRemoteNode
+    readonly property bool ready: localNode && !appWindow.disconnected && appWindow.daemonSynced
+    // the person pressed Start while the node was still catching up
+    property bool startWhenReady: false
+    property double hashrate: 0
+    property double difficulty: 0
+    readonly property int maxThreads: Math.max(1, idealThreadCount)
+    readonly property int power: persistentSettings.miningPower
+    readonly property int threads: {
+        if (power === 0) return Math.max(1, Math.round(maxThreads / 4));
+        if (power === 2) return maxThreads;
+        if (power === 3) return Math.min(maxThreads, Math.max(1, persistentSettings.miningThreads));
+        return Math.max(1, Math.floor(maxThreads / 2));
+    }
 
-        MoneroComponents.Label {
-            id: soloTitleLabel
-            fontSize: 24
-            text: qsTr("Mining") + translationManager.emptyString
+    function threadsText(count) {
+        return count === 1 ? qsTr("1 thread") : qsTr("%1 threads").arg(count);
+    }
+
+    function hashrateText() {
+        if (!appWindow.isMining)
+            return "-";
+        if (!(hashrate > 0))
+            return persistentSettings.allow_background_mining ? qsTr("Waiting for your PC to be idle") : qsTr("Starting");
+        return hashrate >= 1000 ? qsTr("%1 kH/s").arg((hashrate / 1000).toFixed(2)) : qsTr("%1 H/s").arg(Math.round(hashrate));
+    }
+
+    // average time between your blocks = difficulty / your hashrate
+    function blockTimeText() {
+        if (!appWindow.isMining || !(hashrate > 0) || !(difficulty > 0))
+            return "-";
+        var minutes = difficulty / hashrate / 60;
+        if (minutes < 1.5) return qsTr("minute");
+        if (minutes < 90) return qsTr("%1 minutes").arg(Math.round(minutes));
+        if (minutes < 2880) return qsTr("%1 hours").arg(Math.round(minutes / 60));
+        if (minutes < 1051200) return qsTr("%1 days").arg(Math.round(minutes / 1440));
+        return qsTr("%1 years").arg(Math.round(minutes / 525600));
+    }
+
+    function start() {
+        if (!ready) {
+            startWhenReady = localNode;
+            return;
         }
-
-        MoneroComponents.WarningBox {
-            Layout.bottomMargin: 8
-            id: localDaemonWarning
-            text: qsTr("Mining is only available on local daemons.") + translationManager.emptyString
-            visible: persistentSettings.useRemoteNode && !persistentSettings.allowRemoteNodeMining
-        }
-
-        MoneroComponents.WarningBox {
-            Layout.bottomMargin: 8
-            text: qsTr("Your daemon must be synchronized before you can start mining") + translationManager.emptyString
-            visible: !persistentSettings.useRemoteNode && !appWindow.daemonSynced
-        }
-
-        MoneroComponents.TextPlain {
-            id: soloMainLabel
-            text: qsTr("Mining with your computer helps strengthen the Opacra network. The more people mine, the harder it is for the network to be attacked, and every little bit helps.\n\nMining also gives you a small chance to earn some Opacra. Your computer will create hashes looking for block solutions. If you find a block, you will get the associated reward. Good luck!") + "\n\n" + qsTr("Solo mining pays a whole block reward to whoever finds the block. For smaller, steadier payouts, mine on a pool with XMRig: the pools are listed at opacra.org/start.html.") + translationManager.emptyString
-            wrapMode: Text.Wrap
-            Layout.fillWidth: true
-            font.family: MoneroComponents.Style.fontRegular.name
-            font.pixelSize: 14
-            color: MoneroComponents.Style.defaultFontColor
-        }
-
-        MoneroComponents.WarningBox {
-            id: warningLabel
-            Layout.topMargin: 8
-            Layout.bottomMargin: 8
-            text: qsTr("Mining may reduce the performance of other running applications and processes.") + translationManager.emptyString
-        }
-
-        GridLayout {
-            columns: 2
-            Layout.fillWidth: true
-            columnSpacing: 20
-            rowSpacing: 16
-
-            ListModel {
-                id: miningModeModel
-
-                ListElement { column1: qsTr("Solo") ; column2: ""; priority: 0}
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: miningModeLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    text: qsTr("Mining mode") + translationManager.emptyString
-                    fontSize: 16
-                }
-            }
-
-            ColumnLayout {
-                Layout.topMargin: 5
-                spacing: 10
-
-                MoneroComponents.StandardDropdown {
-                    Layout.maximumWidth: 200
-                    id: miningModeDropdown
-                    visible: true
-                    currentIndex: persistentSettings.miningModeSelected
-                    dataModel: miningModeModel
-                    onChanged: {
-                        persistentSettings.allow_p2pool_mining = miningModeDropdown.currentIndex === 1;
-                        persistentSettings.miningModeSelected = miningModeDropdown.currentIndex;
-                        walletManager.stopMining();
-                        p2poolManager.exit();
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: soloMinerThreadsLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    text: qsTr("CPU threads") + translationManager.emptyString
-                    fontSize: 16
-                    wrapMode: Text.WordWrap
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 16
-
-                RowLayout {
-                    MoneroComponents.StandardButton {
-                        id: removeThreadButton
-                        small: true
-                        primary: false
-                        text: "−"
-                        enabled: threads > 1
-                        onClicked: threads--
-                    }
-
-                    MoneroComponents.TextPlain {
-                        Layout.bottomMargin: 1
-                        Layout.minimumWidth: 45
-                        color: MoneroComponents.Style.defaultFontColor
-                        text: threads
-                        horizontalAlignment: Text.AlignHCenter
-                        font.pixelSize: 16
-
-                        MouseArea {
-                            anchors.fill: parent
-                            scrollGestureEnabled: false
-                            onWheel: {
-                                if (wheel.angleDelta.y > 0 && threads < idealThreadCount) {
-                                    return threads++
-                                } else if (wheel.angleDelta.y < 0 && threads > 1) {
-                                    return threads--
-                                }
-                            }
-                        }
-                    }
-
-                    MoneroComponents.StandardButton {
-                        id: addThreadButton
-                        small: true
-                        primary: false
-                        text: "+"
-                        enabled: threads < idealThreadCount
-                        onClicked: threads++
-                    }
-                }
-
-                RowLayout {
-                    MoneroComponents.StandardButton {
-                        id: autoRecommendedThreadsButton
-                        small: true
-                        primary: false
-                        text: qsTr("Use half (recommended)") +  translationManager.emptyString
-                        enabled: startSoloMinerButton.enabled
-                        onClicked: {
-                                threads = idealThreadCount / 2
-                                appWindow.showStatusMessage(qsTr("Set to use recommended # of threads"),3)
-                        }
-                    }
-
-                    MoneroComponents.StandardButton {
-                        id: autoSetMaxThreadsButton
-                        small: true
-                        primary: false
-                        text: qsTr("Use all threads") + " (" + idealThreadCount + ")" + translationManager.emptyString
-                        enabled: startSoloMinerButton.enabled
-                        onClicked: {
-                            threads = idealThreadCount
-                            appWindow.showStatusMessage(qsTr("Set to use all threads") + translationManager.emptyString,3)
-                        }
-                    }
-                }
-
-                RowLayout {
-                    // Disable this option until stable
-                    visible: false
-                    MoneroComponents.CheckBox {
-                        id: ignoreBattery
-                        enabled: startSoloMinerButton.enabled
-                        checked: !persistentSettings.miningIgnoreBattery
-                        onClicked: {persistentSettings.miningIgnoreBattery = !checked}
-                        text: qsTr("Enable mining when running on battery") + translationManager.emptyString
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.alignment: Qt.AlignTop | Qt.AlignLeft
-                Layout.minimumWidth: 140
-
-                MoneroComponents.Label {
-                    id: optionsLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    visible: !persistentSettings.allow_p2pool_mining
-                    text: qsTr("Options") + translationManager.emptyString
-                    fontSize: 16
-                    wrapMode: Text.Wrap
-                    Layout.preferredWidth: manageSoloMinerLabel.textWidth
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 16
-
-                RowLayout {
-                    MoneroComponents.CheckBox {
-                        id: backgroundMining
-                        visible: !persistentSettings.allow_p2pool_mining
-                        enabled: startSoloMinerButton.enabled && !persistentSettings.allow_p2pool_mining
-                        checked: persistentSettings.allow_background_mining
-                        onClicked: persistentSettings.allow_background_mining = checked
-                        text: qsTr("Background mining (experimental)") + translationManager.emptyString
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: manageSoloMinerLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    text: qsTr("Manage miner") + translationManager.emptyString
-                    fontSize: 16
-                    wrapMode: Text.Wrap
-                    Layout.preferredWidth: manageSoloMinerLabel.textWidth
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 16
-
-                RowLayout {
-                    MoneroComponents.StandardButton {
-                        visible: true
-                        id: startSoloMinerButton
-                        small: true
-                        primary: !stopSoloMinerButton.enabled
-                        text: qsTr("Start mining") + translationManager.emptyString
-                        onClicked: {
-                            var daemonReady = appWindow.daemonSynced && appWindow.daemonRunning && !persistentSettings.useRemoteNode
-                            if (persistentSettings.allowRemoteNodeMining) {
-                                daemonReady = persistentSettings.useRemoteNode && appWindow.daemonSynced
-                            }
-                            if (daemonReady) {
-                                var success;
-                                if (persistentSettings.allow_p2pool_mining) {
-                                    if (p2poolManager.isInstalled()) {
-                                        args = daemonManager.getArgs(persistentSettings.blockchainDataDir) //updates arguments
-                                        if (persistentSettings.allowRemoteNodeMining || (args.includes("--zmq-pub tcp://127.0.0.1:18083") || args.includes("--zmq-pub=tcp://127.0.0.1:18083")) && !args.includes("--no-zmq")) {
-                                            startP2Pool()
-                                        }
-                                        else {
-                                            daemonManager.stopAsync(persistentSettings.nettype, persistentSettings.blockchainDataDir, startP2PoolLocal)
-                                        }
-                                    }
-                                    else {
-                                        confirmationDialog.title = qsTr("P2Pool installation") + translationManager.emptyString;
-                                        confirmationDialog.text  = qsTr("P2Pool will be installed at %1. Proceed?").arg(applicationDirectory) + translationManager.emptyString;
-                                        confirmationDialog.icon = StandardIcon.Question;
-                                        confirmationDialog.cancelText = qsTr("No") + translationManager.emptyString;
-                                        confirmationDialog.okText = qsTr("Yes") + translationManager.emptyString;
-                                        confirmationDialog.onAcceptedCallback = function() {
-                                            p2poolManager.download();
-                                            statusMessageText.text = "Downloading P2Pool...";
-                                            statusMessage.visible = true
-                                            startSoloMinerButton.enabled = false;
-                                            stopSoloMinerButton.enabled = false;
-                                        }
-                                        confirmationDialog.open();
-                                    }
-                                }
-                                else 
-                                {
-                                    success = walletManager.startMining(appWindow.currentWallet.address(0, 0), threads, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery)
-                                    if (success) 
-                                    {
-                                        update()
-                                    } 
-                                    else 
-                                    {
-                                        miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
-                                    }
-                                }
-                            }
-                            else {
-                                miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
-                            }
-                        }
-                    }
-
-                    MoneroComponents.StandardButton {
-                        visible: true
-                        id: stopSoloMinerButton
-                        small: true
-                        primary: stopSoloMinerButton.enabled
-                        text: qsTr("Stop mining") + translationManager.emptyString
-                        onClicked: {
-                            walletManager.stopMining()
-                            p2poolManager.exit()
-                            update()
-                        }
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: statusLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    text: qsTr("Status") + translationManager.emptyString
-                    fontSize: 16
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 16
-
-                MoneroComponents.LineEditMulti {
-                    id: statusText
-                    Layout.minimumWidth: 300
-                    text: qsTr("Not mining") + translationManager.emptyString
-                    borderDisabled: true
-                    readOnly: true
-                    wrapMode: Text.Wrap
-                    inputPaddingLeft: 0
-                }
-            }
-
-            ListModel {
-                id: chainModel
-
-                ListElement { column1: qsTr("Mini") ; column2: ""; priority: 0}
-                ListElement { column1: qsTr("Main") ; column2: ""; priority: 1}
-                ListElement { column1: qsTr("Nano") ; column2: ""; priority: 2}
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: chainLabel
-                    color: MoneroComponents.Style.defaultFontColor
-                    visible: persistentSettings.allow_p2pool_mining
-                    text: qsTr("Chain") + translationManager.emptyString
-                    fontSize: 16
-                }
-
-                MoneroComponents.Tooltip {
-                    id: chainsHelpTooltip
-                    text: qsTr("Use the mini or nano chains if you have a low hashrate.") + translationManager.emptyString
-                }
-
-                MouseArea {
-                    id: chainsTooltipArea
-                    width: parent.width
-                    height: parent.height
-                    enabled: persistentSettings.allow_p2pool_mining
-                    hoverEnabled: true
-                    onEntered: {
-                        chainsHelpTooltip.tooltipPopup.open();
-                    }
-                    onExited: {
-                        chainsHelpTooltip.tooltipPopup.close();
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.topMargin: 5
-                spacing: 10
-
-                MoneroComponents.StandardDropdown {
-                    Layout.maximumWidth: 200
-                    id: chainDropdown
-                    visible: persistentSettings.allow_p2pool_mining
-                    currentIndex: persistentSettings.chainDropdownSelected
-                    dataModel: chainModel
-                    onChanged: persistentSettings.chainDropdownSelected = chainDropdown.currentIndex;
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.alignment : Qt.AlignTop | Qt.AlignLeft
-
-                MoneroComponents.Label {
-                    id: flagsLabel
-                    visible: persistentSettings.allow_p2pool_mining
-                    color: MoneroComponents.Style.defaultFontColor
-                    text: qsTr("Flags") + translationManager.emptyString
-                    fontSize: 16
-                }
-
-                MoneroComponents.Tooltip {
-                    id: flagsHelpTooltip
-                    text: "
-                    Usage:<br>
-                        --wallet              Wallet address to mine to. Subaddresses and integrated addresses are not supported!<br>
-                        --host                IP address of your Monero node, default is 127.0.0.1<br>
-                        --rpc-port            monerod RPC API port number, default is 18081<br>
-                        --zmq-port            monerod ZMQ pub port number, default is 18083 (same port as in monerod\'s \"--zmq-pub\" command line parameter)<br>
-                        --stratum             Comma-separated list of IP:port for stratum server to listen on<br>
-                        --p2p                 Comma-separated list of IP:port for p2p server to listen on<br>
-                        --addpeers            Comma-separated list of IP:port of other p2pool nodes to connect to<br>
-                        --stratum-ban-time N  Number of seconds to ban misbehaving stratum client, default is 600<br>
-                        --light-mode          Don't allocate RandomX dataset, saves 2GB of RAM<br>
-                        --loglevel            Verbosity of the log, integer number between 0 and 6<br>
-                        --data-dir            Path to store general p2pool files (log, cache, peer data, etc.), default is current directory<br>
-                        --sidechain-config    Name of the p2pool sidechain parameters file (only use it if you run your own sidechain)<br>
-                        --data-api            Path to the p2pool JSON data (use it in tandem with an external web-server)<br>
-                        --local-api           Enable /local/ path in api path for Stratum Server and built-in miner statistics<br>
-                        --stratum-api         An alias for --local-api<br>
-                        --no-cache            Disable p2pool.cache<br>
-                        --no-color            Disable colors in console output<br>
-                        --no-randomx          Disable internal RandomX hasher: p2pool will use RPC calls to monerod to check PoW hashes<br>
-                        --out-peers N         Maximum number of outgoing connections for p2p server (any value between 10 and 1000)<br>
-                        --in-peers N          Maximum number of incoming connections for p2p server (any value between 10 and 1000)<br>
-                        --start-mining N      Start built-in miner using N threads (any value between 1 and 64)<br>
-                        --no-autodiff         Disable automatic difficulty adjustment for miners connected to stratum (WARNING: incompatible with Nicehash and MRR)<br>
-                        --rpc-login           Specify username[:password] required for Monero RPC server<br>
-                        --socks5              Specify IP:port of a SOCKS5 proxy to use for outgoing connections<br>
-                        --no-dns              Disable DNS queries, use only IP addresses to connect to peers (seed node DNS will be unavailable too)<br>
-                        --p2p-external-port   Port number that your router uses for mapping to your local p2p port. Use it if you are behind a NAT and still want to accept incoming connections<br>
-                        --no-upnp             Disable UPnP port forwarding<br>
-                        --no-igd              An alias for --no-upnp<br>
-                        --upnp-stratum        Port forward Stratum port (it's not forwarded by default)<br>
-                        --merge-mine          IP:port and wallet address for another blockchain to merge mine with<br>
-                        --version             Print p2pool's version and build details<br>
-                        --tls-cert file       Load TLS certificate chain from \"file\" in the PEM format<br>
-                        --tls-cert-key file   Load TLS certificate private key from \"file\" in the PEM format<br>
-                        --rpc-ssl             Enable SSL on RPC connections to the Monero node<br>
-                        --rpc-ssl-fingerprint base64-encoded fingerprint of the Monero node's certificate (optional, use it for certificate pinning)<br>
-                        --no-stratum-http     Disable HTTP on Stratum ports<br>
-                        --help                Show this help message
-                    "
-                }
-
-                MouseArea {
-                    id: flagsTooltipArea
-                    width: parent.width
-                    height: parent.height
-                    enabled: persistentSettings.allow_p2pool_mining
-                    hoverEnabled: true
-                    onEntered: {
-                        flagsHelpTooltip.tooltipPopup.open();
-                    }
-                    onExited: {
-                        flagsHelpTooltip.tooltipPopup.close();
-                    }
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                MoneroComponents.LineEditMulti {
-                    id: p2poolFlags
-                    Layout.minimumWidth: 100
-                    Layout.bottomMargin: 20
-                    labelFontSize: 14
-                    fontSize: 15
-                    visible: persistentSettings.allow_p2pool_mining
-                    wrapMode: Text.WrapAnywhere
-                    labelText: qsTr("P2Pool startup flags") + translationManager.emptyString
-                    placeholderText: qsTr("(optional)") + translationManager.emptyString
-                    placeholderFontSize: 15
-                    text: persistentSettings.p2poolFlags
-                    addressValidation: false
-                    onEditingFinished:  {
-                        persistentSettings.allowRemoteNodeMining = p2poolFlags.text.includes("--host");
-                        persistentSettings.p2poolFlags = p2poolFlags.text;
-                    }
-                }
-            }
+        startWhenReady = false;
+        if (walletManager.startMining(appWindow.currentWallet.address(0, 0), threads, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery)) {
+            hashrate = 0;
+            appWindow.isMining = true;
+            update();
+        } else {
+            miningError();
         }
     }
 
-    function updateStatusText(p2poolHashrate) {
+    function stop() {
+        startWhenReady = false;
+        walletManager.stopMining();
+        update();
+    }
+
+    function setPower(value) {
+        if (persistentSettings.miningPower === value)
+            return;
+        persistentSettings.miningPower = value;
+        restart();
+    }
+
+    // new settings only count from the next start
+    function restart() {
         if (appWindow.isMining) {
-            if (persistentSettings.allow_p2pool_mining) {
-                if (p2poolHashrate === 0) {
-                    statusText.text = qsTr("Starting P2Pool") + translationManager.emptyString;
-                }
-                else {
-                    statusText.text = qsTr("Mining with P2Pool, at %1 H/s").arg(p2poolHashrate) + translationManager.emptyString;
-                }
-            }
-            else {
-                var userHashRate = walletManager.miningHashRate();
-                if (userHashRate === 0) {
-                    statusText.text = qsTr("Mining temporarily suspended.") + translationManager.emptyString;
-                }
-                else {
-                    // Opacra: expected blocks a day = your share of the network's hashrate
-                    // (difficulty / 30 s) times 2,880 blocks a day = hashrate x 86,400 / difficulty.
-                    var difficulty = walletManager.networkDifficulty();
-                    if (!(difficulty > 0)) {
-                        statusText.text = qsTr("Mining at %1 H/s.").arg(userHashRate) + translationManager.emptyString;
-                    } else {
-                        var blocksPerDay = userHashRate * 86400 / difficulty;
-                        var expected;
-                        if (blocksPerDay >= 1.5)
-                            expected = qsTr("about %1 blocks a day on average").arg(Math.round(blocksPerDay));
-                        else if (blocksPerDay >= 0.67)
-                            expected = qsTr("about 1 block a day on average");
-                        else
-                            expected = qsTr("about 1 block every %1 days on average").arg(Math.max(2, Math.round(1 / blocksPerDay)));
-                        statusText.text = qsTr("Mining at %1 H/s: %2.").arg(userHashRate).arg(expected) + translationManager.emptyString;
-                    }
-                }  
-            }
-        }
-        else {
-            statusText.text = qsTr("Not mining") + translationManager.emptyString;
+            walletManager.stopMining();
+            start();
         }
     }
 
-    function onMiningStatus(isMining, hashrate) {
-        var daemonReady = appWindow.daemonSynced
-        if (!persistentSettings.allowRemoteNodeMining) {
-            var daemonReady = !persistentSettings.useRemoteNode && daemonReady
-        }
-        appWindow.isMining = isMining;
-        updateStatusText(hashrate)
-        startSoloMinerButton.enabled = !appWindow.isMining && daemonReady
-        stopSoloMinerButton.enabled = !startSoloMinerButton.enabled && daemonReady
+    function clearFields() {
+        startWhenReady = false;
+        hashrate = 0;
+        difficulty = 0;
     }
 
     function update() {
-        persistentSettings.allow_p2pool_mining = miningModeDropdown.currentIndex === 1;
-        if (persistentSettings.allow_p2pool_mining) {
-            p2poolManager.getStatus();
-        }
-        else {
-            walletManager.miningStatusAsync();
-        } 
+        walletManager.miningStatusAsync();
     }
 
-    function miningError(message) {
-        p2poolManager.exit()
-        errorPopup.title  = qsTr("Error starting mining") + translationManager.emptyString;
-        errorPopup.text = message
-        if (persistentSettings.useRemoteNode && !persistentSettings.allowRemoteNodeMining)
-            errorPopup.text += qsTr("Mining is only available on local daemons. Run a local daemon to be able to mine.<br>") + translationManager.emptyString
-        errorPopup.icon = StandardIcon.Critical
-        errorPopup.open()
+    function onMiningStatus(isMining) {
+        appWindow.isMining = isMining;
+        hashrate = isMining ? walletManager.miningHashRate() : 0;
+        difficulty = isMining ? walletManager.networkDifficulty() : 0;
+        if (startWhenReady && ready) {
+            if (isMining)
+                startWhenReady = false;
+            else
+                start();
+        }
+    }
+
+    function miningError() {
+        errorPopup.title = qsTr("Mining didn't start") + translationManager.emptyString;
+        errorPopup.text = qsTr("Your node couldn't start mining. Wait until the wallet is synchronized, then try again.") + translationManager.emptyString;
+        errorPopup.icon = StandardIcon.Critical;
+        errorPopup.open();
     }
 
     MoneroComponents.StandardDialog {
@@ -604,109 +150,261 @@ Rectangle {
     }
 
     Timer {
-        id: timer
         interval: 2000
-        running: middlePanel.state === "Mining" && currentWallet !== undefined && (!persistentSettings.useRemoteNode || persistentSettings.allowRemoteNodeMining)
+        running: (middlePanel.state === "Mining" || root.startWhenReady) && currentWallet !== undefined && root.localNode
+        triggeredOnStart: true
         repeat: true
-        onTriggered: update()
+        onTriggered: root.update()
     }
 
-    function startP2PoolLocal() {
-        var noSync = false;
-        //these args will be deleted because DaemonManager::start will re-add them later.
-        //--no-zmq must be deleted. removing '--zmq-pub=tcp...' lets us blindly add '--zmq-pub tcp...' later without risking duplication.
-        var defaultArgs = ["--detach","--data-dir","--bootstrap-daemon-address","--prune-blockchain","--no-sync","--check-updates","--non-interactive","--max-concurrency","--no-zmq","--zmq-pub=tcp://127.0.0.1:18083"]
-        var customDaemonArgsArray = args.split(' ');
-        var flag = "";
-        var allArgs = [];
-        var p2poolArgs = ["--zmq-pub tcp://127.0.0.1:18083"];
-        //create an array (allArgs) of ['--arg value','--arg2','--arg3']
-        for (let i = 0; i < customDaemonArgsArray.length; i++) {
-            if(!customDaemonArgsArray[i].startsWith("--")) {
-                flag += " " + customDaemonArgsArray[i]
-            } else {
-                if(flag){
-                    allArgs.push(flag)
+    ColumnLayout {
+        id: mainLayout
+        anchors.margins: 20
+        anchors.topMargin: 40
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.right: parent.right
+        spacing: 20
+
+        MoneroComponents.Label {
+            fontSize: 24
+            text: qsTr("Mining") + translationManager.emptyString
+        }
+
+        MoneroComponents.TextPlain {
+            text: qsTr("Earn OPCA with your own computer and help keep the network safe. When your PC finds a block, the whole miner reward is yours. Blocks come at random, so some days bring more than others.") + translationManager.emptyString
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+            font.family: MoneroComponents.Style.fontRegular.name
+            font.pixelSize: 14
+            color: MoneroComponents.Style.defaultFontColor
+        }
+
+        MoneroComponents.WarningBox {
+            visible: !root.localNode
+            text: qsTr("Mining needs your own node. Open Settings, then Node, and select \"Local node\".") + translationManager.emptyString
+        }
+
+        MoneroComponents.WarningBox {
+            visible: root.localNode && !root.ready
+            text: (appWindow.disconnected
+                ? (root.startWhenReady
+                    ? qsTr("Your node isn't connected yet. Mining starts by itself once it is. Keep the wallet open.")
+                    : qsTr("Your node isn't connected yet. You can press Start now, and mining begins once it's ready."))
+                : (root.startWhenReady
+                    ? qsTr("Your wallet is still catching up with the network. Mining starts by itself when it's done. Keep the wallet open.")
+                    : qsTr("Your wallet is still catching up with the network. You can press Start now, and mining begins when it's done."))) + translationManager.emptyString
+        }
+
+        GridLayout {
+            Layout.fillWidth: true
+            columns: mainLayout.width < 560 ? 1 : 3
+            columnSpacing: 12
+            rowSpacing: 12
+
+            Repeater {
+                model: 3
+
+                Rectangle {
+                    id: card
+                    readonly property bool selected: root.power === index
+                    readonly property int cardThreads: index === 0 ? Math.max(1, Math.round(root.maxThreads / 4)) : index === 1 ? Math.max(1, Math.floor(root.maxThreads / 2)) : root.maxThreads
+                    objectName: "miningPower" + index
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: cardColumn.height + 28
+                    radius: 4
+                    color: cardArea.containsMouse && !selected ? MoneroComponents.Style.titleBarButtonHoverColor : "transparent"
+                    border.width: selected || activeFocus ? 2 : 1
+                    border.color: selected ? MoneroComponents.Style.buttonBackgroundColor : MoneroComponents.Style.inputBorderColorInActive
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: cardTitle.text + ". " + cardText.text
+                    Accessible.checked: selected
+                    Keys.onSpacePressed: root.setPower(index)
+                    Keys.onReturnPressed: root.setPower(index)
+
+                    Column {
+                        id: cardColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 14
+                        spacing: 6
+
+                        MoneroComponents.TextPlain {
+                            id: cardTitle
+                            width: parent.width
+                            font.family: MoneroComponents.Style.fontMedium.name
+                            font.pixelSize: 17
+                            color: MoneroComponents.Style.defaultFontColor
+                            text: (index === 0 ? qsTr("Light") : index === 1 ? qsTr("Normal") : qsTr("Full")) + translationManager.emptyString
+                        }
+
+                        MoneroComponents.TextPlain {
+                            id: cardText
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            font.family: MoneroComponents.Style.fontRegular.name
+                            font.pixelSize: 14
+                            color: MoneroComponents.Style.dimmedFontColor
+                            text: (index === 0 ? qsTr("Quiet and cool. Good for laptops.") : index === 1 ? qsTr("Uses half of your processor.") : qsTr("Uses all of it. Your PC gets slower and warmer.")) + translationManager.emptyString
+                        }
+
+                        MoneroComponents.TextPlain {
+                            width: parent.width
+                            font.family: MoneroComponents.Style.fontRegular.name
+                            font.pixelSize: 13
+                            color: MoneroComponents.Style.dimmedFontColor
+                            text: root.threadsText(card.cardThreads) + translationManager.emptyString
+                        }
+                    }
+
+                    MouseArea {
+                        id: cardArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.setPower(index)
+                    }
                 }
-                flag = customDaemonArgsArray[i]
             }
         }
-        allArgs.push(flag)
-        //pop from allArgs if value is inside the deleteme array (defaultArgs)
-allArgs = allArgs.filter( ( el ) => !defaultArgs.includes( el.split(" ")[0] ) )
-        //append required p2pool flags
-        for (let i = 0; i < p2poolArgs.length; i++) {
-            if(!allArgs.includes(p2poolArgs[i])) {
-                allArgs.push(p2poolArgs[i])
-                continue
+
+        MoneroComponents.StandardButton {
+            id: mainButton
+            objectName: "miningMainButton"
+            Layout.fillWidth: true
+            height: 52
+            fontSize: 18
+            enabled: root.localNode
+            primary: !appWindow.isMining && !root.startWhenReady
+            text: (appWindow.isMining ? qsTr("Stop mining") : root.startWhenReady ? qsTr("Waiting to start. Cancel") : qsTr("Start mining")) + translationManager.emptyString
+            onClicked: appWindow.isMining || root.startWhenReady ? root.stop() : root.start()
+        }
+
+        GridLayout {
+            Layout.fillWidth: true
+            columns: mainLayout.width < 560 ? 1 : 3
+            columnSpacing: 12
+            rowSpacing: 16
+
+            Repeater {
+                model: 3
+
+                Column {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 4
+
+                    MoneroComponents.TextPlain {
+                        width: parent.width
+                        font.family: MoneroComponents.Style.fontRegular.name
+                        font.pixelSize: 13
+                        color: MoneroComponents.Style.dimmedFontColor
+                        text: (index === 0 ? qsTr("Your speed") : index === 1 ? qsTr("You'd find a block about every") : qsTr("Blocks found so far")) + translationManager.emptyString
+                    }
+
+                    MoneroComponents.TextPlain {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        font.family: MoneroComponents.Style.fontRegular.name
+                        font.pixelSize: 20
+                        color: MoneroComponents.Style.defaultFontColor
+                        text: (index === 0 ? root.hashrateText() : index === 1 ? root.blockTimeText() : (currentWallet && currentWallet.history ? currentWallet.history.minedBlocks : 0)) + translationManager.emptyString
+                    }
+                }
             }
         }
-        var success = daemonManager.start(allArgs.join(" "), persistentSettings.nettype, persistentSettings.blockchainDataDir, persistentSettings.bootstrapNodeAddress, noSync, persistentSettings.pruneBlockchain)
-        if (success) {
-            startP2Pool()
+
+        MoneroComponents.TextPlain {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            font.family: MoneroComponents.Style.fontRegular.name
+            font.pixelSize: 13
+            color: MoneroComponents.Style.dimmedFontColor
+            text: qsTr("The time is an average, not a promise. It changes with luck and with the size of the network. New coins can be spent after 60 blocks, about 30 minutes.") + translationManager.emptyString
         }
-        else {
-            miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
+
+        MoneroComponents.CheckBox2 {
+            id: moreOptions
+            objectName: "miningMoreOptions"
+            text: qsTr("More options") + translationManager.emptyString
+            checked: false
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: moreOptions.checked
+            spacing: 16
+
+            RowLayout {
+                spacing: 10
+
+                MoneroComponents.TextPlain {
+                    font.family: MoneroComponents.Style.fontRegular.name
+                    font.pixelSize: 14
+                    color: MoneroComponents.Style.defaultFontColor
+                    text: qsTr("Processor threads") + translationManager.emptyString
+                }
+
+                MoneroComponents.StandardButton {
+                    small: true
+                    primary: false
+                    text: "−"
+                    enabled: root.threads > 1
+                    onClicked: root.setThreads(root.threads - 1)
+                }
+
+                MoneroComponents.TextPlain {
+                    Layout.minimumWidth: 60
+                    horizontalAlignment: Text.AlignHCenter
+                    font.family: MoneroComponents.Style.fontRegular.name
+                    font.pixelSize: 16
+                    color: MoneroComponents.Style.defaultFontColor
+                    text: qsTr("%1 of %2").arg(root.threads).arg(root.maxThreads) + translationManager.emptyString
+                }
+
+                MoneroComponents.StandardButton {
+                    objectName: "miningMoreThreads"
+                    small: true
+                    primary: false
+                    text: "+"
+                    enabled: root.threads < root.maxThreads
+                    onClicked: root.setThreads(root.threads + 1)
+                }
+            }
+
+            MoneroComponents.CheckBox {
+                checked: persistentSettings.allow_background_mining
+                onClicked: {
+                    persistentSettings.allow_background_mining = checked;
+                    root.restart();
+                }
+                text: qsTr("Only mine while I'm not using the PC (experimental)") + translationManager.emptyString
+            }
+
+            MoneroComponents.TextPlain {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.family: MoneroComponents.Style.fontRegular.name
+                font.pixelSize: 14
+                color: MoneroComponents.Style.dimmedFontColor
+                text: qsTr("Prefer smaller, steadier payments? You can mine on a pool with a separate miner. All pools are listed at opacra.org/mining.html.") + translationManager.emptyString
+            }
         }
     }
 
-    function startP2Pool() {
-        var address = currentWallet.address(0, 0);
-        var chain = "mini"
-        if (chainDropdown.currentIndex === 1) {
-            chain = "main"
-        }
-        if (chainDropdown.currentIndex === 2) {
-            chain = "nano"
-        }
-        var p2poolArgs = persistentSettings.p2poolFlags;
-        var success = p2poolManager.start(p2poolArgs, address, chain, threads);
-        if (success) 
-        {
-            update()
-        }
-        else {
-            miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
-        }
-    }
-
-    function p2poolDownloadFailed(errorCode) {
-        statusMessage.visible = false
-        errorPopup.title = qsTr("P2Pool Installation Failed") + translationManager.emptyString;
-        switch (errorCode) {
-            case P2PoolManager.HashVerificationFailed:
-                errorPopup.text = qsTr("Hash verification failed.") + translationManager.emptyString;
-                break;
-            case P2PoolManager.BinaryNotAvailable:
-                errorPopup.text = qsTr("P2Pool download is not available.") + translationManager.emptyString;
-                break;
-            case P2PoolManager.ConnectionIssue:
-                errorPopup.text = qsTr("P2Pool download failed due to a connection issue.") + translationManager.emptyString;
-                break;
-            case P2PoolManager.InstallationFailed:
-                errorPopup.text = qsTr("P2Pool installation failed.") + (isWindows ? (" " + qsTr("Try starting the program with administrator privileges.")) : "")
-                break;
-            default:
-                errorPopup.text = qsTr("Unknown error.") + translationManager.emptyString;
-        }
-        errorPopup.icon = StandardIcon.Critical
-        errorPopup.open()
-        update()
-    }
-
-    function p2poolDownloadSucceeded() {
-        statusMessage.visible = false
-        informationPopup.title  = qsTr("P2Pool Installation Succeeded") + translationManager.emptyString;
-        informationPopup.text = qsTr("P2Pool has successfully installed.");
-        informationPopup.icon = StandardIcon.Critical
-        informationPopup.open()
-        update()
+    function setThreads(count) {
+        persistentSettings.miningThreads = count;
+        persistentSettings.miningPower = 3;
+        restart();
     }
 
     Component.onCompleted: {
+        // never carried over from an older build
+        persistentSettings.allow_p2pool_mining = false;
         walletManager.miningStatus.connect(onMiningStatus);
-        p2poolManager.p2poolStatus.connect(onMiningStatus);
-        p2poolManager.p2poolDownloadFailure.connect(p2poolDownloadFailed);
-        p2poolManager.p2poolDownloadSuccess.connect(p2poolDownloadSucceeded);
     }
 }

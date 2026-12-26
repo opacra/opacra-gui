@@ -903,9 +903,7 @@ ApplicationWindow {
         informationPopup.text  = error + ".\n\n" + qsTr("Please check your wallet and daemon log for errors. You can also try to start %1 manually.").arg((isWindows)? "opacrad.exe" : "opacrad")
         if (middlePanel.miningView.stopMiningEnabled == true) {
             walletManager.stopMining()
-            p2poolManager.exit()
             middlePanel.miningView.update()
-            informationPopup.text += qsTr("\n\nExiting p2pool. Please check that port 18083 is available.") + translationManager.emptyString;
         }
         informationPopup.icon  = StandardIcon.Critical
         informationPopup.onCloseCallback = null
@@ -1314,6 +1312,7 @@ ApplicationWindow {
             middlePanel.historyView.clearFields();
             middlePanel.advancedView.clearFields();
             middlePanel.rescanView.clearFields();
+            middlePanel.miningView.clearFields();
             // disable timers
             userInActivityTimer.running = false;
         });
@@ -1592,6 +1591,8 @@ ApplicationWindow {
         property bool   allowRemoteNodeMining : false
         property bool   miningIgnoreBattery : true
         property int    miningModeSelected: 0
+        property int    miningPower: 1 // Opacra: 0 light, 1 normal, 2 full, 3 own number of threads
+        property int    miningThreads: 1
         property int    chainDropdownSelected: 0
         property var    nettype: NetworkType.MAINNET
         property int    restore_height : 0
