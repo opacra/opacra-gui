@@ -93,8 +93,9 @@ void TransactionHistory::refresh(quint32 accountIndex)
 
     emit refreshStarted();
 
-    int minedBlocks = 0;
+    bool minedBlocksDiffer = false;
     {
+        int minedBlocks = 0;
         QWriteLocker locker(&m_lock);
 
         qDeleteAll(m_tinfo);
@@ -133,12 +134,13 @@ void TransactionHistory::refresh(quint32 accountIndex)
                 m_locked = true;
             }
         }
+        minedBlocksDiffer = m_minedBlocks != minedBlocks;
+        m_minedBlocks = minedBlocks;
     }
 
     emit refreshFinished();
 
-    if (m_minedBlocks != minedBlocks) {
-        m_minedBlocks = minedBlocks;
+    if (minedBlocksDiffer) {
         emit minedBlocksChanged();
     }
 
@@ -181,6 +183,7 @@ bool TransactionHistory::TransactionHistory::locked() const
 
 int TransactionHistory::minedBlocks() const
 {
+    QReadLocker locker(&m_lock);
     return m_minedBlocks;
 }
 

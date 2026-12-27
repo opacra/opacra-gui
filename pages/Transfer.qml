@@ -82,7 +82,7 @@ Rectangle {
     property string startLinkText: "<style type='text/css'>a {text-decoration: none; color: #ffc98b; font-size: 14px;}</style><a href='#'>(%1)</a>".arg(qsTr("Start daemon")) + translationManager.emptyString
     property bool warningLongPidDescription: descriptionLine.text.match(/^[0-9a-f]{64}$/i)
     property bool paymentIdBlocked: paymentIdCheckbox.checked || warningLongPidDescription
-    property bool hasTransferWarnings: warningContent !== "" || paymentIdBlocked
+    property bool hasTransferWarnings: warningContent !== "" || paymentIdBlocked || appWindow.rescanRunning
     property bool hasValidTransferInfo: !recipientModel.hasEmptyAddress()
                                      && !recipientModel.hasEmptyAmount()
                                      && !recipientModel.hasInvalidAddress()
@@ -179,10 +179,10 @@ Rectangle {
       spacing: 30
 
       RowLayout {
-          visible: root.warningContent !== ""
+          visible: root.warningContent !== "" || appWindow.rescanRunning
 
           MoneroComponents.WarningBox {
-              text: warningContent
+              text: warningContent !== "" ? warningContent : qsTr("A rescan is running. You can send again when it's finished.") + translationManager.emptyString
               onLinkActivated: {
                   appWindow.startDaemon(appWindow.persistentSettings.daemonFlags);
               }
@@ -943,7 +943,7 @@ Rectangle {
                 exportKeyImagesDialog.open();
             }
             button2.text: qsTr("Import") + translationManager.emptyString
-            button2.enabled: appWindow.viewOnly && appWindow.isTrustedDaemon()
+            button2.enabled: appWindow.viewOnly && appWindow.isTrustedDaemon() && !appWindow.rescanRunning
             button2.onClicked: {
                 console.log("Transfer: import key images clicked")
                 importKeyImagesDialog.open(); 
@@ -976,13 +976,13 @@ Rectangle {
                 root.paymentClicked(recipientModel.getRecipients(), paymentIdLine.text, root.mixin, priority, descriptionLine.text)
             }
             button2.text: qsTr("Sign (offline)") + translationManager.emptyString
-            button2.enabled: currentWallet !== undefined && !appWindow.viewOnly && !currentWallet.isHwBacked()
+            button2.enabled: currentWallet !== undefined && !appWindow.viewOnly && !currentWallet.isHwBacked() && !appWindow.rescanRunning
             button2.onClicked: {
                 console.log("Transfer: sign tx clicked")
                 signTxDialog.open();
             }
             button3.text: qsTr("Submit") + translationManager.emptyString
-            button3.enabled: appWindow.viewOnly
+            button3.enabled: appWindow.viewOnly && !appWindow.rescanRunning
             button3.onClicked: {
                 console.log("Transfer: submit tx clicked")
                 submitTxDialog.open();
@@ -1009,7 +1009,7 @@ Rectangle {
             visible: persistentSettings.transferShowAdvanced && appWindow.walletMode >= 2
             title: qsTr("Unmixable outputs") + translationManager.emptyString
             button1.text: qsTr("Sweep") + translationManager.emptyString
-            button1.enabled : pageRoot.enabled
+            button1.enabled : pageRoot.enabled && !appWindow.rescanRunning
             button1.onClicked: {
                 console.log("Transfer: sweepUnmixableClicked")
                 root.sweepUnmixableClicked()

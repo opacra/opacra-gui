@@ -14,6 +14,9 @@ ColumnLayout {
     property bool enabled: true
     signal clicked()
 
+    // reachable with the Tab key (a layout can't take the focus itself)
+    property bool tabStop: false
+
     Layout.fillWidth: true
     spacing: 0
 
@@ -23,6 +26,15 @@ ColumnLayout {
         Layout.minimumHeight: 75
         Layout.preferredHeight: rect.height + 15
         color: "transparent"
+        activeFocusOnTab: settingsListItem.tabStop && settingsListItem.enabled
+        Accessible.role: Accessible.Button
+        Accessible.name: settingsListItem.title + ". " + settingsListItem.description
+        Accessible.onPressAction: if (settingsListItem.enabled) settingsListItem.clicked()
+        Keys.onSpacePressed: if (settingsListItem.enabled) settingsListItem.clicked()
+        Keys.onReturnPressed: if (settingsListItem.enabled) settingsListItem.clicked()
+        Keys.onEnterPressed: if (settingsListItem.enabled) settingsListItem.clicked()
+        border.width: root.activeFocus ? 1 : 0
+        border.color: MoneroComponents.Style.buttonBackgroundColor
 
         Rectangle {
             id: divider

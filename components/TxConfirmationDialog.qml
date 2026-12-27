@@ -60,6 +60,8 @@ Rectangle {
 
     property var recipients: []
     property var transactionAmount: ""
+    // a payment from many small coins is split into several transactions
+    property int transactionCount: 1
     property var transactionDescription: ""
     property var transactionFee: ""
     property var transactionPriority: ""
@@ -134,6 +136,7 @@ Rectangle {
     function clearFields() {
         root.recipients = [];
         root.transactionAmount = "";
+        root.transactionCount = 1;
         root.transactionDescription = "";
         root.transactionFee = "";
         root.transactionPriority = "";
@@ -341,8 +344,10 @@ Rectangle {
 
                 Text {
                     // Opacra: a usual fee is 0.002, and about 0.0009 more for each extra coin that is spent.
-                    // Miners spend many small rewards, so 0.02 to 0.15 is normal for them.
-                    property bool maliciousTxFee: parseFloat(root.transactionFee) > 0.25
+                    // Miners spend many small rewards: a full transaction holds about 40 of them and costs about 0.035.
+                    // For a small payment, more than a tenth of the amount is worth a second look too.
+                    property bool maliciousTxFee: parseFloat(root.transactionFee) > 0.1 * Math.max(1, root.transactionCount)
+                                                  || (parseFloat(root.transactionFee) > 0.01 && parseFloat(root.transactionFee) > 0.1 * parseFloat(root.transactionAmount))
                     color: maliciousTxFee ? "red" : MoneroComponents.Style.defaultFontColor
                     font.pixelSize: maliciousTxFee ? 20 : 15
                     text: {
@@ -354,7 +359,7 @@ Rectangle {
                                     return qsTr("Calculating fee") + "..." +  translationManager.emptyString;
                                 }
                             } else {
-                                return root.transactionFee + " OPCA" + (maliciousTxFee ? " (HIGH FEE)" : "")
+                                return root.transactionFee + " OPCA" + (root.transactionCount > 1 ? " " + qsTr("(sent as %1 transactions)").arg(root.transactionCount) : "") + (maliciousTxFee ? " (HIGH FEE)" : "")
                             }
                         } else {
                             return "";

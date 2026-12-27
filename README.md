@@ -41,8 +41,8 @@ and the recovery sheet is Opacra's own. Since version 1.0.1 the wallet keeps its
 development fund's outputs, built from block data, and never uses them as decoys, even if
 the node it connects to gives wrong information. A wallet made by an earlier version needs
 one full rescan before it can send: the wallet offers it when the wallet is opened ("Rescan
-now"), and keeps syncing and receiving until then. Tested privately on Opacra mainnet (Windows
-and Linux): create and restore wallets, receive, send, close and reopen, solo mining. Interface translations are Monero's,
+now"), and keeps syncing and receiving until then. Version 1.0.1 was tested privately on
+Opacra mainnet (Windows and Linux): create and restore wallets, receive, send, close and reopen, solo mining. Interface translations are Monero's,
 updated to Opacra's name; text that changed for Opacra shows in English. Opacra is
 experimental software: it has been reviewed by an experienced cryptocurrency developer
 but has not had a professional security audit. Use it at your own risk.

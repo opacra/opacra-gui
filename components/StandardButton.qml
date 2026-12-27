@@ -58,6 +58,10 @@ Item {
     implicitHeight: height
     implicitWidth: width
 
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: if (enabled) doClick()
+
     function doClick(){
         releaseFocus();
         clicked();
@@ -67,7 +71,8 @@ Item {
         id: buttonRect
         anchors.fill: parent
         radius: 3
-        border.width: parent.focus && parent.enabled ? 1 : 0
+        border.width: parent.activeFocus && parent.enabled ? 2 : 0
+        border.color: MoneroComponents.Style.defaultFontColor
         opacity: 1
 
         state: button.enabled ? "active" : "disabled"

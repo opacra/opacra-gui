@@ -55,7 +55,8 @@ Rectangle {
             return;
         }
         running = "spent";
-        currentWallet.rescanSpentAsync();
+        if (!currentWallet.rescanSpentAsync())
+            running = "";
     }
 
     function fullRescan() {
@@ -111,6 +112,7 @@ Rectangle {
 
             MoneroComponents.SettingsListItem {
                 enabled: root.ready
+                tabStop: true
                 iconText: FontAwesome.repeat
                 title: qsTr("Refresh my balance") + translationManager.emptyString
                 description: qsTr("Quick. Checks again which of your coins are spent.") + translationManager.emptyString
@@ -119,6 +121,7 @@ Rectangle {
 
             MoneroComponents.SettingsListItem {
                 enabled: root.ready
+                tabStop: true
                 isLast: true
                 iconText: FontAwesome.magnifyingGlass
                 title: qsTr("Full rescan") + translationManager.emptyString

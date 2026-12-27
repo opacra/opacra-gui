@@ -45,6 +45,9 @@ RowLayout {
     signal clicked()
     height: 25
 
+    // reachable with the Tab key (a layout can't take the focus itself)
+    property bool tabStop: false
+
     function toggle(){
         checkBox.checked = !checkBox.checked
         checkBox.clicked()
@@ -54,6 +57,15 @@ RowLayout {
         Layout.fillWidth: true
 
         Rectangle{
+            id: focusItem
+            activeFocusOnTab: checkBox.tabStop
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: checkBox.text
+            Accessible.checked: checkBox.checked
+            Accessible.onPressAction: checkBox.toggle()
+            Keys.onSpacePressed: checkBox.toggle()
+            Keys.onReturnPressed: checkBox.toggle()
+            Keys.onEnterPressed: checkBox.toggle()
             height: label.height
             width: (label.width + indicatorRect.width + checkBox.textMargin)
             color: "transparent"
@@ -62,6 +74,7 @@ RowLayout {
                 id: label
                 font.family: Style.fontLight.name
                 font.pixelSize: checkBox.fontSize
+                font.underline: focusItem.activeFocus
                 color: Style.defaultFontColor
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true

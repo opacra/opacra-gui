@@ -401,19 +401,13 @@ bool WalletManager::nodeRequest(const QString &address, const char *uri, const Q
     return true;
 }
 
-void WalletManager::miningStatusAsync(const QString &node)
+void WalletManager::miningStatusAsync(const QString &node, int id)
 {
-    {
-        QMutexLocker locker(&m_mutex);
-        if (m_currentWallet == nullptr)
-        {
-            return;
-        }
-    }
-    m_scheduler.run([this, node] {
+    m_scheduler.run([this, node, id] {
         QJsonObject response;
-        const bool active = nodeRequest(node, "/mining_status", {}, 10, response) && response["active"].toBool();
-        emit miningStatus(active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
+        const bool known = nodeRequest(node, "/mining_status", {}, 10, response) && response["status"].toString() == "OK";
+        const bool active = known && response["active"].toBool();
+        emit miningStatus(id, known, active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
     });
 }
 

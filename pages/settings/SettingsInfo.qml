@@ -187,6 +187,10 @@ Rectangle {
                 property var style: "<style type='text/css'>a {cursor:pointer;text-decoration: none; color: #ffc98b}</style>"
                 text: (currentWallet ? currentWallet.walletCreationHeight : "") + style + " <a href='#'> (%1)</a>".arg(qsTr("Change")) + translationManager.emptyString
                 onLinkActivated: {
+                    if (appWindow.rescanRunning) {
+                        appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
+                        return;
+                    }
                     inputDialog.labelText = qsTr("Set a new restore height.\nYou can enter a block height or a date (YYYY-MM-DD):") + translationManager.emptyString;
                     inputDialog.onAcceptedCallback = function() {
                         var _restoreHeight;

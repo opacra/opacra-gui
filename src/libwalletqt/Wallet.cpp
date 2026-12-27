@@ -697,7 +697,11 @@ void Wallet::createTransactionAsync(
     quint64 requestId)
 {
     m_scheduler.run([this, destinationAddresses, payment_id, destinationAmounts, mixin_count, priority, requestId] {
-        PendingTransaction *tx = createTransaction(destinationAddresses, payment_id, destinationAmounts, mixin_count, priority);
+        PendingTransaction *tx = nullptr;
+        {
+            QMutexLocker locker(&m_asyncMutex); // never while a refresh or rescan rebuilds the list of coins
+            tx = createTransaction(destinationAddresses, payment_id, destinationAmounts, mixin_count, priority);
+        }
         emit transactionCreated(tx, destinationAddresses, payment_id, mixin_count, requestId);
     });
 }
@@ -719,7 +723,11 @@ void Wallet::createTransactionAllAsync(const QString &dst_addr, const QString &p
                                quint64 requestId)
 {
     m_scheduler.run([this, dst_addr, payment_id, mixin_count, priority, requestId] {
-        PendingTransaction *tx = createTransactionAll(dst_addr, payment_id, mixin_count, priority);
+        PendingTransaction *tx = nullptr;
+        {
+            QMutexLocker locker(&m_asyncMutex);
+            tx = createTransactionAll(dst_addr, payment_id, mixin_count, priority);
+        }
         emit transactionCreated(tx, {dst_addr}, payment_id, mixin_count, requestId);
     });
 }
@@ -734,7 +742,11 @@ PendingTransaction *Wallet::createSweepUnmixableTransaction()
 void Wallet::createSweepUnmixableTransactionAsync(quint64 requestId)
 {
     m_scheduler.run([this, requestId] {
-        PendingTransaction *tx = createSweepUnmixableTransaction();
+        PendingTransaction *tx = nullptr;
+        {
+            QMutexLocker locker(&m_asyncMutex);
+            tx = createSweepUnmixableTransaction();
+        }
         emit transactionCreated(tx, {""}, "", 0, requestId);
     });
 }
@@ -759,8 +771,22 @@ bool Wallet::submitTxFile(const QString &fileName) const
 void Wallet::commitTransactionAsync(PendingTransaction *t)
 {
     m_scheduler.run([this, t] {
-        auto txIdList = t->txid();  // retrieve before commit
-        emit transactionCommitted(t->commit(), t, txIdList);
+        QStringList txIdList = t->txid();  // retrieve before commit
+        bool success = false;
+        {
+            QMutexLocker locker(&m_asyncMutex);
+            success = t->commit();
+        }
+        if (!success)
+        {
+            // A large payment can be split into several transactions, which are sent one by one.
+            // Sent ones leave the list, so what is missing from it now has gone out.
+            for (const QString &unsent : t->txid())
+            {
+                txIdList.removeAll(unsent);
+            }
+        }
+        emit transactionCommitted(success, t, txIdList);
     });
 }
 
@@ -1098,27 +1124,45 @@ bool Wallet::needsFullRescan()
     return needed;
 }
 
-void Wallet::rescanBlockchainAsync()
+bool Wallet::rescanBlockchainAsync()
 {
-    m_scheduler.run([this] {
+    return m_scheduler.run([this] {
         bool result = false;
         QString error;
+        const auto answer = sg::make_scope_guard([this, &result, &error]() noexcept {
+            emit rescanBlockchainFinished(result, error);
+        });
         {
             refreshingSet(true);
             const auto cleanup = sg::make_scope_guard([this]() noexcept {
                 refreshingSet(false);
             });
             QMutexLocker locker(&m_asyncMutex);
-            // Without a node the wallet library drops the request and still reports success
+            const auto nodeSynchronized = [this] {
+                const quint64 height = m_walletImpl->daemonBlockChainHeight();
+                return height > 1 && height >= m_walletImpl->daemonBlockChainTargetHeight();
+            };
+            // Without a synchronized node the wallet library drops the request and still reports success
             if (m_walletImpl->connected() != Monero::Wallet::ConnectionStatus_Connected)
             {
                 error = tr("The wallet isn't connected to a node.");
+            }
+            else if (!nodeSynchronized())
+            {
+                error = tr("The node is still catching up with the network. Try again when it's done.");
             }
             else
             {
                 result = m_walletImpl->rescanBlockchain();
                 if (!result)
+                {
                     error = QString::fromStdString(m_walletImpl->errorString());
+                }
+                else if (m_walletImpl->needsFullRescan())
+                {
+                    result = false;
+                    error = tr("The rescan was interrupted. Please start it again.");
+                }
                 m_history->refresh(currentSubaddressAccount());
                 m_subaddress->refresh(currentSubaddressAccount());
                 m_subaddressAccount->getAll();
@@ -1126,15 +1170,17 @@ void Wallet::rescanBlockchainAsync()
         }
         if (result)
             emit updated();
-        emit rescanBlockchainFinished(result, error);
-    });
+    }).first;
 }
 
-void Wallet::rescanSpentAsync()
+bool Wallet::rescanSpentAsync()
 {
-    m_scheduler.run([this] {
+    return m_scheduler.run([this] {
         bool result = false;
         QString error;
+        const auto answer = sg::make_scope_guard([this, &result, &error]() noexcept {
+            emit rescanSpentFinished(result, error);
+        });
         {
             QMutexLocker locker(&m_asyncMutex);
             result = m_walletImpl->rescanSpent();
@@ -1143,8 +1189,7 @@ void Wallet::rescanSpentAsync()
         }
         if (result)
             emit updated();
-        emit rescanSpentFinished(result, error);
-    });
+    }).first;
 }
 
 bool Wallet::useForkRules(quint8 required_version, quint64 earlyBlocks) const

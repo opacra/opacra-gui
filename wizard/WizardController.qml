@@ -422,7 +422,7 @@ Rectangle {
             console.log(wallet.errorString)
             informationPopup.title = qsTr("Wallet not restored") + translationManager.emptyString;
             informationPopup.text = (wizardController.walletRestoreMode === 'seed'
-                ? qsTr("These 25 words don't fit together, so at least one is wrong or in the wrong place. Check each word and the order against your paper, then try again.")
+                ? qsTr("The wallet couldn't be restored from these words. Most often a word is wrong, missing or in the wrong place. Check each word and the order against your paper, then try again.\n\nDetails: %1").arg(wallet.errorString)
                 : qsTr("These keys don't work: %1").arg(wallet.errorString)) + translationManager.emptyString;
             informationPopup.icon = StandardIcon.Critical;
             informationPopup.onCloseCallback = null;

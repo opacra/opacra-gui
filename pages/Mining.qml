@@ -46,6 +46,12 @@ Rectangle {
     property bool changeAgain: false
     // the node mines, but to the address of a wallet that was open before
     property bool otherWallet: false
+    // the node is known to mine to the wallet that is open now
+    property bool ownWallet: false
+    property string jobAddress: ""
+    // only the answer to the newest question counts
+    property int statusId: 0
+    property bool statusPending: false
     readonly property bool active: changing ? wanted : appWindow.isMining
     readonly property bool stopMiningEnabled: active
     readonly property bool localNode: !persistentSettings.useRemoteNode
@@ -73,7 +79,7 @@ Rectangle {
         if (!active)
             return "-";
         if (!(hashrate > 0))
-            return persistentSettings.allow_background_mining ? qsTr("Paused, PC in use") : qsTr("Starting");
+            return persistentSettings.allow_background_mining ? qsTr("Waiting") : qsTr("Starting");
         return hashrate >= 1000 ? qsTr("%1 kH/s").arg((hashrate / 1000).toFixed(2)) : qsTr("%1 H/s").arg(Math.round(hashrate));
     }
 
@@ -109,30 +115,38 @@ Rectangle {
     // One change at a time. A click during a change is kept and done right after it.
     function change() {
         hashrate = 0;
+        dropStatus();
         if (changing) {
             changeAgain = true;
             return;
         }
         changeAgain = false;
         changing = true;
-        walletManager.setMiningAsync(appWindow.localDaemonAddress, currentWallet ? currentWallet.address(0, 0) : "", wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
+        jobAddress = mainAddress();
+        walletManager.setMiningAsync(appWindow.localDaemonAddress, jobAddress, wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
     }
 
     function onMiningChanged(success) {
         changing = false;
-        if (!currentWallet) {
-            changeAgain = false;
-            return;
-        }
-        if (changeAgain) {
+        // a Stop still counts when the wallet has been closed in the meantime
+        if (changeAgain && (currentWallet || !wanted)) {
             change();
             return;
         }
-        if (success)
+        changeAgain = false;
+        if (success) {
             appWindow.isMining = wanted;
-        else if (wanted)
+            ownWallet = wanted && !!currentWallet && jobAddress === mainAddress();
+            otherWallet = wanted && !!currentWallet && !ownWallet;
+        } else if (currentWallet && (wanted || (localNode && !appWindow.disconnected))) {
             miningError();
-        update();
+        }
+        if (currentWallet)
+            update();
+    }
+
+    function mainAddress() {
+        return currentWallet ? currentWallet.address(0, 0) : "";
     }
 
     function setPower(value) {
@@ -142,38 +156,59 @@ Rectangle {
         restart();
     }
 
-    // new settings only count from the next start
+    // A changed setting restarts the miner, but never moves it from another wallet to this one:
+    // that takes Stop and Start.
     function restart() {
-        if (active)
-            start();
+        if (changing ? wanted && jobAddress === mainAddress() : active && ownWallet) {
+            wanted = true;
+            change();
+        }
     }
 
     // Without its own node the page can't show or stop the miner, so it doesn't leave it running
     onLocalNodeChanged: {
-        if (!localNode && (active || startWhenReady))
+        if (!localNode && currentWallet)
             stop();
     }
 
     function clearFields() {
         startWhenReady = false;
-        changeAgain = false;
+        if (wanted) // a waiting Stop is still sent
+            changeAgain = false;
         otherWallet = false;
+        ownWallet = false;
+        dropStatus();
         hashrate = 0;
         difficulty = 0;
     }
 
     function update() {
-        walletManager.miningStatusAsync(appWindow.localDaemonAddress);
+        if (changing || statusPending)
+            return;
+        statusPending = true;
+        walletManager.miningStatusAsync(appWindow.localDaemonAddress, ++statusId);
     }
 
-    function onMiningStatus(isMining, nodeHashrate, nodeDifficulty, address) {
-        // while a change is running the node's answer is already out of date
-        if (changing)
+    function dropStatus() {
+        ++statusId;
+        statusPending = false;
+    }
+
+    function onMiningStatus(id, known, isMining, nodeHashrate, nodeDifficulty, address) {
+        if (id !== statusId)
             return;
+        statusPending = false;
+        if (!known) {
+            // no answer doesn't mean the miner stopped, unless the node is gone
+            if (appWindow.disconnected)
+                appWindow.isMining = false;
+            return;
+        }
         appWindow.isMining = isMining;
         hashrate = nodeHashrate;
         difficulty = nodeDifficulty;
-        otherWallet = isMining && !!currentWallet && address !== "" && address !== currentWallet.address(0, 0);
+        ownWallet = isMining && !!currentWallet && address === mainAddress();
+        otherWallet = isMining && !!currentWallet && !ownWallet;
         if (startWhenReady && ready) {
             if (isMining)
                 startWhenReady = false;
@@ -183,8 +218,10 @@ Rectangle {
     }
 
     function miningError() {
-        errorPopup.title = qsTr("Mining didn't start") + translationManager.emptyString;
-        errorPopup.text = qsTr("Your node couldn't start mining. Wait until the wallet is connected and synchronized, then try again.") + translationManager.emptyString;
+        errorPopup.title = (wanted ? qsTr("Mining didn't start") : qsTr("Mining may still be running")) + translationManager.emptyString;
+        errorPopup.text = (wanted
+            ? qsTr("Your node couldn't start mining. Wait until the wallet is connected and synchronized, then try again.")
+            : qsTr("Your node didn't confirm that it stopped. Press Stop again in a moment.")) + translationManager.emptyString;
         errorPopup.icon = StandardIcon.Critical;
         errorPopup.open();
     }
@@ -274,6 +311,8 @@ Rectangle {
                     Accessible.checked: selected
                     Keys.onSpacePressed: root.setPower(index)
                     Keys.onReturnPressed: root.setPower(index)
+                    Keys.onEnterPressed: root.setPower(index)
+                    Accessible.onPressAction: root.setPower(index)
 
                     Column {
                         id: cardColumn
@@ -328,10 +367,18 @@ Rectangle {
             Layout.fillWidth: true
             height: 52
             fontSize: 18
+            activeFocusOnTab: enabled
             enabled: root.localNode
             primary: !root.active && !root.startWhenReady
             text: (root.active ? qsTr("Stop mining") : root.startWhenReady ? qsTr("Waiting to start. Cancel") : qsTr("Start mining")) + translationManager.emptyString
-            onClicked: root.active || root.startWhenReady ? root.stop() : root.start()
+            onClicked: {
+                if (root.active)
+                    root.stop();
+                else if (root.startWhenReady)
+                    root.startWhenReady = false; // nothing was sent to the node yet
+                else
+                    root.start();
+            }
         }
 
         GridLayout {
@@ -381,6 +428,7 @@ Rectangle {
         MoneroComponents.CheckBox2 {
             id: moreOptions
             objectName: "miningMoreOptions"
+            tabStop: true
             text: qsTr("More options") + translationManager.emptyString
             checked: false
         }
@@ -404,6 +452,8 @@ Rectangle {
                     small: true
                     primary: false
                     text: "−"
+                    activeFocusOnTab: enabled
+                    Accessible.name: qsTr("Fewer threads") + translationManager.emptyString
                     enabled: root.threads > 1
                     onClicked: root.setThreads(root.threads - 1)
                 }
@@ -422,6 +472,8 @@ Rectangle {
                     small: true
                     primary: false
                     text: "+"
+                    activeFocusOnTab: enabled
+                    Accessible.name: qsTr("More threads") + translationManager.emptyString
                     enabled: root.threads < root.maxThreads
                     onClicked: root.setThreads(root.threads + 1)
                 }
@@ -433,7 +485,19 @@ Rectangle {
                     persistentSettings.allow_background_mining = checked;
                     root.restart();
                 }
-                text: qsTr("Only mine while I'm not using the PC (experimental)") + translationManager.emptyString
+                activeFocusOnTab: true
+                text: qsTr("Only mine when the processor isn't busy (experimental)") + translationManager.emptyString
+            }
+
+            MoneroComponents.CheckBox {
+                visible: persistentSettings.allow_background_mining
+                checked: persistentSettings.miningIgnoreBattery
+                onClicked: {
+                    persistentSettings.miningIgnoreBattery = checked;
+                    root.restart();
+                }
+                activeFocusOnTab: true
+                text: qsTr("Also mine on battery") + translationManager.emptyString
             }
 
             MoneroComponents.TextPlain {

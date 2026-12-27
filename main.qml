@@ -331,6 +331,9 @@ ApplicationWindow {
 
         appWindow.walletName = "";
         currentWallet = undefined;
+        // their answers no longer arrive from this wallet
+        middlePanel.rescanView.clearFields();
+        middlePanel.miningView.clearFields();
 
         appWindow.showProcessingSplash(qsTr("Closing wallet..."));
         if (callback) {
@@ -626,10 +629,7 @@ ApplicationWindow {
             if (foundNewBlock)
                 console.log("New block found - updating history")
             foundNewBlock = false;
-            currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
-
-            if(middlePanel.state == "History")
-                middlePanel.historyView.update();
+            refreshHistorySoon();
         }
     }
 
@@ -782,7 +782,7 @@ ApplicationWindow {
             currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
 
         // Opacra v1.0.2: a wallet made by an earlier version rescans once before it can send
-        if (daemonSynced && !fundRescanPromptShown && !confirmationDialog.visible && !currentWallet.viewOnly && currentWallet.needsFullRescan())
+        if (daemonSynced && !fundRescanPromptShown && !confirmationDialog.visible && !txConfirmationPopup.visible && !rescanRunning && !currentWallet.viewOnly && currentWallet.needsFullRescan())
             showFundRescanDialog();
 
         onWalletUpdate();
@@ -806,9 +806,14 @@ ApplicationWindow {
 
     function startFullRescan() {
         middlePanel.rescanView.running = "full";
-        currentWallet.rescanBlockchainAsync();
+        if (!currentWallet.rescanBlockchainAsync()) {
+            middlePanel.rescanView.running = "";
+            return;
+        }
         appWindow.showStatusMessage(qsTr("Rescanning wallet. This can take a few minutes."), 6);
     }
+
+    readonly property bool rescanRunning: middlePanel.rescanView.running !== ""
 
     function onRescanBlockchainFinished(ok, error) {
         if (!currentWallet) // late message from a wallet that has just been closed
@@ -929,12 +934,31 @@ ApplicationWindow {
             return;
         // refresh transaction history here
         console.log("Confirmed money found")
-        // history refresh is handled by walletUpdated
-        currentWallet.history.refresh(currentWallet.currentSubaddressAccount) // this will refresh model
-        currentWallet.subaddress.refresh(currentWallet.currentSubaddressAccount)
+        refreshHistorySoon();
+    }
 
-        if(middlePanel.state == "History")
-            middlePanel.historyView.update();
+    // Rebuilding the list takes longer the more it holds, and a miner's wallet can report thousands of
+    // rewards in a row while it scans. So it's done at most every 1.5 seconds, and once after a rescan.
+    function refreshHistorySoon() {
+        if (!historyRefreshTimer.running)
+            historyRefreshTimer.start();
+    }
+
+    Timer {
+        id: historyRefreshTimer
+        interval: 1500
+        onTriggered: {
+            if (!currentWallet)
+                return;
+            if (rescanRunning) {
+                start();
+                return;
+            }
+            currentWallet.history.refresh(currentWallet.currentSubaddressAccount);
+            currentWallet.subaddress.refresh(currentWallet.currentSubaddressAccount);
+            if (middlePanel.state == "History")
+                middlePanel.historyView.update();
+        }
     }
 
     function onWalletUnconfirmedMoneyReceived(txId, amount) {
@@ -942,10 +966,7 @@ ApplicationWindow {
             return;
         // refresh history
         console.log("unconfirmed money found")
-        currentWallet.history.refresh(currentWallet.currentSubaddressAccount);
-
-        if(middlePanel.state == "History")
-            middlePanel.historyView.update();
+        refreshHistorySoon();
     }
 
     function onWalletMoneySent(txId, amount) {
@@ -953,10 +974,7 @@ ApplicationWindow {
             return;
         // refresh transaction history here
         console.log("monero sent found")
-        currentWallet.history.refresh(currentWallet.currentSubaddressAccount); // this will refresh model
-
-        if(middlePanel.state == "History")
-            middlePanel.historyView.update();
+        refreshHistorySoon();
     }
 
     function walletsFound() {
@@ -1008,6 +1026,7 @@ ApplicationWindow {
             // here we update txConfirmationPopup
             txConfirmationPopup.transactionAmount = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.amount));
             txConfirmationPopup.transactionFee = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.fee));
+            txConfirmationPopup.transactionCount = transaction.txCount;
             txConfirmationPopup.confirmButton.text = viewOnly ? qsTr("Save as file") : qsTr("Confirm") + translationManager.emptyString;
             txConfirmationPopup.confirmButton.rightIcon = viewOnly ? "" : "qrc:///images/rightArrow.png"
         }
@@ -1029,6 +1048,11 @@ ApplicationWindow {
                     ", mixins: ", mixinCount,
                     ", priority: ", priority,
                     ", description: ", description);
+
+        if (rescanRunning) {
+            appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
+            return;
+        }
 
         const recipientAll = recipients.find(function (recipient) {
             return recipient.amount == "(all)";
@@ -1089,6 +1113,10 @@ ApplicationWindow {
 
 
     function handleSweepUnmixable() {
+        if (rescanRunning) {
+            appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
+            return;
+        }
         console.log("Creating transaction: ")
 
         txConfirmationPopup.sweepUnmixable = true;
@@ -1112,6 +1140,7 @@ ApplicationWindow {
                     + ", fee: " + walletManager.displayAmount(transaction.fee));
             txConfirmationPopup.transactionAmount = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.amount));
             txConfirmationPopup.transactionFee = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.fee));
+            txConfirmationPopup.transactionCount = transaction.txCount;
             // committing transaction
         }
     }
@@ -1141,8 +1170,20 @@ ApplicationWindow {
         hideProcessingSplash();
         if (!success) {
             console.log("Error committing transaction: " + transaction.errorString);
-            informationPopup.title = qsTr("Error") + translationManager.emptyString
-            informationPopup.text  = qsTr("Couldn't send the money: ") + transaction.errorString
+            if (txid.length > 0) {
+                // a split payment that stopped halfway: keep it from being sent a second time by accident
+                informationPopup.title = qsTr("Only part of the payment was sent") + translationManager.emptyString
+                informationPopup.text  = qsTr("This payment was split into %1 transactions. %2 of them went out, then it stopped: %3\n\nDon't send the whole amount again. Wait a few minutes, check Transactions to see what was sent, and then send only what's missing.").arg(txid.length + transaction.txCount).arg(txid.length).arg(transaction.errorString)
+                if (txConfirmationPopup.transactionDescription.length > 0) {
+                    for (var j = 0; j < txid.length; ++j)
+                        currentWallet.setUserNote(txid[j], txConfirmationPopup.transactionDescription);
+                }
+                middlePanel.transferView.clearFields()
+                txConfirmationPopup.clearFields()
+            } else {
+                informationPopup.title = qsTr("Error") + translationManager.emptyString
+                informationPopup.text  = qsTr("Couldn't send the money: ") + transaction.errorString + "\n\n" + qsTr("If the connection to your node dropped, the payment may still have gone out. Wait a few minutes and check Transactions before you try again.")
+            }
             informationPopup.icon  = StandardIcon.Critical
             informationPopup.onCloseCallback = null;
             informationPopup.open();
@@ -1157,7 +1198,12 @@ ApplicationWindow {
             txConfirmationPopup.clearFields()
             successfulTxPopup.open(txid)
         }
-        currentWallet.refresh()
+        // show the payment right away; the wallet's own refresh follows in the background
+        currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
+        currentWallet.subaddress.refresh(currentWallet.currentSubaddressAccount)
+        currentWallet.subaddressAccount.getAll()
+        updateBalance()
+        currentWallet.startRefresh()
         currentWallet.disposeTransaction(transaction)
         currentWallet.storeAsync(function(success) {
             if (!success) {
@@ -1310,8 +1356,6 @@ ApplicationWindow {
             middlePanel.receiveView.clearFields();
             middlePanel.historyView.clearFields();
             middlePanel.advancedView.clearFields();
-            middlePanel.rescanView.clearFields();
-            middlePanel.miningView.clearFields();
             // disable timers
             userInActivityTimer.running = false;
         });

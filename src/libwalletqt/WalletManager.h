@@ -162,7 +162,7 @@ public:
     Q_INVOKABLE bool isDaemonLocal(const QString &daemon_address) const;
 
     // Mining calls name the node themselves: it is always the person's own node, never a remote one
-    Q_INVOKABLE void miningStatusAsync(const QString &node);
+    Q_INVOKABLE void miningStatusAsync(const QString &node, int id);
     // Stops the node's miner and starts it again with these settings; 0 threads only stops it.
     // Stopping can take a while when the miner is still warming up, so this never runs on the UI thread.
     Q_INVOKABLE void setMiningAsync(const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery);
@@ -217,7 +217,8 @@ signals:
         const QString &hash,
         const QString &firstSigner,
         const QString &secondSigner) const;
-    void miningStatus(bool isMining, double hashrate, double difficulty, const QString &address) const;
+    // known is false when the node didn't answer: that is not the same as "not mining"
+    void miningStatus(int id, bool known, bool isMining, double hashrate, double difficulty, const QString &address) const;
     void miningChanged(bool success) const;
     void proxyAddressChanged() const;
 

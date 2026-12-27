@@ -338,9 +338,8 @@ Rectangle {
                             break;
                     }
 
-                    if(restoreHeight.text){
-                        wizardController.walletOptionsRestoreHeight = Utils.parseDateStringOrRestoreHeightAsInteger(restoreHeight.text);
-                    }
+                    // an empty field means from the beginning, also after an earlier try with a height
+                    wizardController.walletOptionsRestoreHeight = restoreHeight.text ? Utils.parseDateStringOrRestoreHeightAsInteger(restoreHeight.text) : 0;
 
                     wizardStateView.state = "wizardRestoreWallet2";
                 }
