@@ -57,6 +57,7 @@ void WalletListenerImpl::unconfirmedMoneyReceived(const std::string &txId, uint6
 void WalletListenerImpl::newBlock(uint64_t height)
 {
     // qDebug() << __FUNCTION__;
+    ++m_wallet->m_blocksRead;
     emit m_wallet->newBlock(height, m_wallet->daemonBlockChainTargetHeight());
 }
 
@@ -94,4 +95,9 @@ Monero::optional<std::string> WalletListenerImpl::onDevicePassphraseRequest(bool
 {
     qDebug() << __FUNCTION__;
     return m_phelper.onDevicePassphraseRequest(on_device);
+}
+
+void WalletListenerImpl::cancelPassphraseRequests()
+{
+    m_phelper.cancel();
 }

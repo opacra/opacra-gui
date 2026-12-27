@@ -917,7 +917,7 @@ Rectangle {
                 exportOutputsDialog.open();
             }
             button2.text: qsTr("Import") + translationManager.emptyString
-            button2.enabled: !appWindow.viewOnly
+            button2.enabled: !appWindow.viewOnly && !appWindow.rescanRunning
             button2.onClicked: {
                 console.log("Transfer: import outputs clicked")
                 importOutputsDialog.open();
@@ -1027,6 +1027,10 @@ Rectangle {
 
         onAccepted: {
             var path = walletManager.urlToLocalPath(fileUrl);
+            if (appWindow.rescanRunning) {
+                appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
+                return;
+            }
             // Load the unsigned tx from file
             var transaction = currentWallet.loadTxFile(path);
 
@@ -1070,19 +1074,7 @@ Rectangle {
         nameFilters: [ "signed transfers (*)"]
 
         onAccepted: {
-            if(!currentWallet.submitTxFile(walletManager.urlToLocalPath(fileUrl))){
-                informationPopup.title = qsTr("Error") + translationManager.emptyString;
-                informationPopup.text  = qsTr("Can't submit transaction: ") + currentWallet.errorString
-                informationPopup.icon  = StandardIcon.Critical
-                informationPopup.onCloseCallback = null
-                informationPopup.open();
-            } else {
-                informationPopup.title = qsTr("Information") + translationManager.emptyString
-                informationPopup.text  = qsTr("Opacra sent successfully") + translationManager.emptyString
-                informationPopup.icon  = StandardIcon.Information
-                informationPopup.onCloseCallback = null
-                informationPopup.open();
-            }
+            appWindow.submitTxFile(walletManager.urlToLocalPath(fileUrl));
         }
         onRejected: {
             console.log("Canceled")

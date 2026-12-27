@@ -350,12 +350,12 @@ double WalletManager::miningHashRate() const
 }
 
 // One request to the node with its own connection, so that a slow answer never holds up the wallet's other calls.
-bool WalletManager::nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
+WalletManager::NodeAnswer WalletManager::nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
 {
     const auto client = std::make_shared<net::http::client>();
     if (address.isEmpty() || !client->set_server(address.toStdString(), boost::none) || !client->connect(std::chrono::seconds(10)))
     {
-        return false;
+        return NodeAnswer::Unreachable;
     }
 
     // Only a connected client can be interrupted, so this comes after connect()
@@ -376,7 +376,7 @@ bool WalletManager::nodeRequest(const QString &address, const char *uri, const Q
         QMutexLocker locker(&m_interruptMiningChangeMutex);
         if (m_shuttingDown)
         {
-            return false;
+            return NodeAnswer::None;
         }
         m_interruptMiningChange = [client] { client->shutdown(); };
     }
@@ -395,48 +395,79 @@ bool WalletManager::nodeRequest(const QString &address, const char *uri, const Q
     if (!client->invoke(uri, "POST", body, std::chrono::seconds(timeoutSeconds), std::addressof(info), headers)
         || info == nullptr || info->m_response_code != 200)
     {
-        return false;
+        return NodeAnswer::None;
     }
     response = QJsonDocument::fromJson(QByteArray::fromStdString(info->m_body)).object();
-    return true;
+    return NodeAnswer::Ok;
 }
 
-void WalletManager::miningStatusAsync(const QString &node, int id)
+bool WalletManager::miningStatusAsync(const QString &node, int id)
 {
-    m_scheduler.run([this, node, id] {
+    return m_scheduler.run([this, node, id] {
         QJsonObject response;
-        const bool known = nodeRequest(node, "/mining_status", {}, 10, response) && response["status"].toString() == "OK";
-        const bool active = known && response["active"].toBool();
-        emit miningStatus(id, known, active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
-    });
+        bool known = false;
+        const auto answer = sg::make_scope_guard([this, id, &response, &known]() noexcept {
+            const bool active = known && response["active"].toBool();
+            emit miningStatus(id, known, active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
+        });
+        known = nodeRequest(node, "/mining_status", {}, 10, response) == NodeAnswer::Ok && response["status"].toString() == "OK";
+    }).first;
 }
 
-void WalletManager::setMiningAsync(const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
+void WalletManager::cancelMiningStart(int id)
 {
-    m_scheduler.run([this, node, address, threads, backgroundMining, ignoreBattery] {
+    m_cancelledMiningStart = id;
+}
+
+bool WalletManager::setMiningAsync(int id, const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
+{
+    return m_scheduler.run([this, id, node, address, threads, backgroundMining, ignoreBattery] {
         bool success = false;
-        const auto answer = sg::make_scope_guard([this, &success]() noexcept {
-            emit miningChanged(success);
+        const auto answer = sg::make_scope_guard([this, id, &success]() noexcept {
+            emit miningChanged(id, success);
         });
+        const auto stop = [this, &node](int timeoutSeconds) {
+            QJsonObject response;
+            const NodeAnswer result = nodeRequest(node, "/stop_mining", {}, timeoutSeconds, response);
+            const QString status = response["status"].toString();
+            if (result == NodeAnswer::Ok && status != "OK" && status != "Mining never started")
+            {
+                qWarning() << "The node didn't stop mining:" << status;
+                return NodeAnswer::None;
+            }
+            return result;
+        };
         // The node answers once every miner thread has ended. A thread that is still preparing
         // its memory ends only after that, which takes up to a minute or two on a slow computer.
-        QJsonObject response;
-        success = nodeRequest(node, "/stop_mining", {}, 300, response);
-        if (success && threads > 0)
+        const NodeAnswer stopped = stop(300);
+        if (threads == 0)
         {
-            const QJsonObject request{
-                {"miner_address", address},
-                {"threads_count", static_cast<int>(threads)},
-                {"do_background_mining", backgroundMining},
-                {"ignore_battery", ignoreBattery},
-            };
-            success = nodeRequest(node, "/start_mining", request, 60, response) && response["status"].toString() == "OK";
-            if (!success)
-            {
-                qWarning() << "The node didn't start mining:" << response["status"].toString();
-            }
+            // nothing listens on this computer's node port: the node is gone, and its miner with it
+            success = stopped != NodeAnswer::None;
+            return;
         }
-    });
+        if (stopped != NodeAnswer::Ok || m_cancelledMiningStart == id)
+        {
+            return;
+        }
+        const QJsonObject request{
+            {"miner_address", address},
+            {"threads_count", static_cast<int>(threads)},
+            {"do_background_mining", backgroundMining},
+            {"ignore_battery", ignoreBattery},
+        };
+        QJsonObject response;
+        success = nodeRequest(node, "/start_mining", request, 60, response) == NodeAnswer::Ok && response["status"].toString() == "OK";
+        if (!success)
+        {
+            qWarning() << "The node didn't start mining:" << response["status"].toString();
+        }
+        if (m_cancelledMiningStart == id)
+        {
+            stop(10);
+            success = false;
+        }
+    }).first;
 }
 
 bool WalletManager::localDaemonSynced() const
@@ -643,6 +674,7 @@ WalletManager::~WalletManager()
             m_interruptMiningChange();
         }
     }
+    onPassphraseEntered("", false, true); // a device question that is still open gets no other answer
     m_scheduler.shutdownWaitForFinished();
 }
 

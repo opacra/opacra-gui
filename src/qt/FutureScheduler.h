@@ -19,7 +19,8 @@ public:
     FutureScheduler(QObject *parent);
     ~FutureScheduler();
 
-    void shutdownWaitForFinished() noexcept;
+    //! whileWaiting is called right away and then about five times a second until the last job has ended
+    void shutdownWaitForFinished(const std::function<void()> &whileWaiting = {}) noexcept;
 
     QPair<bool, QFuture<void>> run(std::function<void()> function) noexcept;
     QPair<bool, QFuture<QJSValueList>> run(std::function<QJSValueList()> function, const QJSValue &callback);

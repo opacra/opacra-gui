@@ -60,14 +60,18 @@ public:
     PassphraseHelper(const PassphraseHelper & h): PassphraseHelper(h.m_prompter) {};
     Monero::optional<std::string> onDevicePassphraseRequest(bool & on_device);
     void onPassphraseEntered(const QString &passphrase, bool enter_on_device, bool entry_abort);
+    //! the wallet is closing: nobody can answer any more, so end the open question and every later one
+    void cancel();
 
 private:
     PassprasePrompter * m_prompter;
     QWaitCondition m_cond_pass;
     QMutex m_mutex_pass;
     QString m_passphrase;
-    bool m_passphrase_abort;
-    bool m_passphrase_on_device;
+    bool m_passphrase_abort = false;
+    bool m_passphrase_on_device = true;
+    bool m_answered = false;
+    bool m_cancelled = false;
 
 };
 

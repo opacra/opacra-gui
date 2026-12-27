@@ -181,6 +181,34 @@ bool TransactionHistory::TransactionHistory::locked() const
     return m_locked;
 }
 
+void TransactionHistory::outgoing(QSet<QString> &confirmed, QSet<QString> &waiting)
+{
+    QWriteLocker locker(&m_lock);
+
+    m_pimpl->refresh();
+    for (const auto i : m_pimpl->getAll())
+    {
+        if (i->direction() == Monero::TransactionInfo::Direction_Out)
+        {
+            (i->isPending() || i->isFailed() ? waiting : confirmed).insert(QString::fromStdString(i->hash()));
+        }
+    }
+}
+
+bool TransactionHistory::isConfirmed(const QString &id)
+{
+    QSet<QString> confirmed, waiting;
+    outgoing(confirmed, waiting);
+    return confirmed.contains(id);
+}
+
+bool TransactionHistory::hasStalePending()
+{
+    QSet<QString> confirmed, waiting;
+    outgoing(confirmed, waiting);
+    return confirmed.intersects(waiting);
+}
+
 int TransactionHistory::minedBlocks() const
 {
     QReadLocker locker(&m_lock);

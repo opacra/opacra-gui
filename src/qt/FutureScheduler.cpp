@@ -18,14 +18,27 @@ FutureScheduler::~FutureScheduler()
     shutdownWaitForFinished();
 }
 
-void FutureScheduler::shutdownWaitForFinished() noexcept
+void FutureScheduler::shutdownWaitForFinished(const std::function<void()> &whileWaiting /* = {} */) noexcept
 {
     QMutexLocker locker(&Mutex);
 
     Stopping = true;
     while (Alive > 0)
     {
-        Condition.wait(&Mutex);
+        if (whileWaiting)
+        {
+            locker.unlock();
+            whileWaiting();
+            locker.relock();
+            if (Alive > 0)
+            {
+                Condition.wait(&Mutex, 200);
+            }
+        }
+        else
+        {
+            Condition.wait(&Mutex);
+        }
     }
 }
 

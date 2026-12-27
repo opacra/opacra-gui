@@ -270,10 +270,12 @@ public:
     Q_INVOKABLE UnsignedTransaction * loadTxFile(const QString &fileName);
 
     //! Submit a transfer from file
-    Q_INVOKABLE bool submitTxFile(const QString &fileName) const;
+    //! answers with txFileSubmitted; false when it couldn't start
+    Q_INVOKABLE bool submitTxFileAsync(const QString &fileName);
 
     //! asynchronous transaction commit
-    Q_INVOKABLE void commitTransactionAsync(PendingTransaction * t);
+    //! answers with transactionCommitted; false when it couldn't start
+    Q_INVOKABLE bool commitTransactionAsync(PendingTransaction * t, bool again = false);
 
     //! deletes transaction and frees memory
     Q_INVOKABLE void disposeTransaction(PendingTransaction * t);
@@ -412,6 +414,10 @@ signals:
     void rescanBlockchainFinished(bool ok, const QString &error);
     // on failure txid holds the parts of a split payment that were already sent
     void transactionCommitted(bool status, PendingTransaction *t, const QStringList& txid);
+    //! importError is set when the payment went out, but the key images next to the file couldn't be read
+    //! the balance is only right again after a full rescan
+    void fullRescanNeeded();
+    void txFileSubmitted(bool sent, const QString &error, const QString &importError);
     void heightRefreshed(quint64 walletHeight, quint64 daemonHeight, quint64 targetHeight) const;
     void deviceShowAddressShowed();
 
@@ -470,6 +476,7 @@ private:
     QString getProxyAddress() const;
     void setProxyAddress(QString address);
     void startRefreshThread();
+    bool whenIdle(const std::function<bool()> &work);
 
 private:
     friend class WalletManager;
@@ -501,6 +508,12 @@ private:
     SubaddressAccount * m_subaddressAccount;
     mutable SubaddressAccountModel * m_subaddressAccountModel;
     QMutex m_asyncMutex;
+    // set when a file couldn't be read or written because the wallet was working
+    mutable bool m_busy = false;
+    // counts the blocks the wallet has read, to tell whether a rescan really ran
+    std::atomic<quint64> m_blocksRead{0};
+    // the program can have ended between sending a payment again and the rescan after it
+    bool m_staleChecked = false;
     QMutex m_connectionStatusMutex;
     bool m_connectionStatusRunning;
     QString m_daemonUsername;

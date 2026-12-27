@@ -36,14 +36,23 @@ Monero::optional<std::string> PassphraseHelper::onDevicePassphraseRequest(bool &
     QMutexLocker locker(&m_mutex_pass);
     m_passphrase_on_device = true;
     m_passphrase_abort = false;
+    m_answered = false;
+
+    if (m_cancelled)
+    {
+        throw std::runtime_error("Passphrase entry abort");
+    }
 
     if (m_prompter != nullptr){
         m_prompter->onWalletPassphraseNeeded(on_device);
     }
 
-    m_cond_pass.wait(&m_mutex_pass);
+    while (!m_answered && !m_cancelled)
+    {
+        m_cond_pass.wait(&m_mutex_pass);
+    }
 
-    if (m_passphrase_abort)
+    if (m_passphrase_abort || m_cancelled)
     {
         throw std::runtime_error("Passphrase entry abort");
     }
@@ -65,6 +74,15 @@ void PassphraseHelper::onPassphraseEntered(const QString &passphrase, bool enter
     m_passphrase = passphrase;
     m_passphrase_abort = entry_abort;
     m_passphrase_on_device = enter_on_device;
+    m_answered = true;
+
+    m_cond_pass.wakeAll();
+}
+
+void PassphraseHelper::cancel()
+{
+    QMutexLocker locker(&m_mutex_pass);
+    m_cancelled = true;
 
     m_cond_pass.wakeAll();
 }

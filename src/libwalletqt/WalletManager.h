@@ -29,6 +29,7 @@
 #ifndef WALLETMANAGER_H
 #define WALLETMANAGER_H
 
+#include <atomic>
 #include <functional>
 
 #include <QJsonObject>
@@ -162,10 +163,13 @@ public:
     Q_INVOKABLE bool isDaemonLocal(const QString &daemon_address) const;
 
     // Mining calls name the node themselves: it is always the person's own node, never a remote one
-    Q_INVOKABLE void miningStatusAsync(const QString &node, int id);
+    // Both answer exactly once with the id they were given, unless they return false
+    Q_INVOKABLE bool miningStatusAsync(const QString &node, int id);
     // Stops the node's miner and starts it again with these settings; 0 threads only stops it.
     // Stopping can take a while when the miner is still warming up, so this never runs on the UI thread.
-    Q_INVOKABLE void setMiningAsync(const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery);
+    Q_INVOKABLE bool setMiningAsync(int id, const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery);
+    //! the person pressed Stop while that Start was on its way: the node ends up not mining, even if the program closes now
+    Q_INVOKABLE void cancelMiningStart(int id);
 
     // QML missing such functionality, implementing these helpers here
     Q_INVOKABLE QString urlToLocalPath(const QUrl &url) const;
@@ -219,14 +223,15 @@ signals:
         const QString &secondSigner) const;
     // known is false when the node didn't answer: that is not the same as "not mining"
     void miningStatus(int id, bool known, bool isMining, double hashrate, double difficulty, const QString &address) const;
-    void miningChanged(bool success) const;
+    void miningChanged(int id, bool success) const;
     void proxyAddressChanged() const;
 
 public slots:
 private:
     friend class WalletPassphraseListenerImpl;
 
-    bool nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response);
+    enum class NodeAnswer { Ok, None, Unreachable };
+    NodeAnswer nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response);
 
     static WalletManager * m_instance;
     Monero::WalletManager * m_pimpl;
@@ -239,6 +244,7 @@ private:
     std::function<void()> m_interruptMiningChange;
     QMutex m_interruptMiningChangeMutex;
     bool m_shuttingDown = false;
+    std::atomic<int> m_cancelledMiningStart{0};
     FutureScheduler m_scheduler;
 };
 

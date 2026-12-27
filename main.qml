@@ -287,8 +287,15 @@ ApplicationWindow {
             persistentSettings.kdfRounds);
     }
 
+    // the result of a payment has to be seen first
+    function waitForPayment() {
+        if (sendingPayment)
+            showProcessingSplash(qsTr("Finishing your payment..."));
+        return sendingPayment;
+    }
+
     function gracefulQuit() {
-        if (isQuitting)
+        if (isQuitting || waitForPayment())
             return;
         isQuitting = true;
         closeWallet(function() {
@@ -322,6 +329,8 @@ ApplicationWindow {
         currentWallet.deviceButtonPressed.disconnect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.disconnect(onWalletPassphraseNeededWallet);
         currentWallet.transactionCommitted.disconnect(onTransactionCommitted);
+        currentWallet.txFileSubmitted.disconnect(onTxFileSubmitted);
+        currentWallet.fullRescanNeeded.disconnect(onFullRescanNeeded);
         currentWallet.rescanSpentFinished.disconnect(onRescanSpentFinished);
         currentWallet.rescanBlockchainFinished.disconnect(onRescanBlockchainFinished);
         middlePanel.paymentClicked.disconnect(handlePayment);
@@ -332,6 +341,8 @@ ApplicationWindow {
         appWindow.walletName = "";
         currentWallet = undefined;
         // their answers no longer arrive from this wallet
+        paymentOpen = false;
+        rescanAfterPayment = false;
         middlePanel.rescanView.clearFields();
         middlePanel.miningView.clearFields();
 
@@ -378,6 +389,8 @@ ApplicationWindow {
         currentWallet.deviceButtonPressed.connect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.connect(onWalletPassphraseNeededWallet);
         currentWallet.transactionCommitted.connect(onTransactionCommitted);
+        currentWallet.txFileSubmitted.connect(onTxFileSubmitted);
+        currentWallet.fullRescanNeeded.connect(onFullRescanNeeded);
         currentWallet.rescanSpentFinished.connect(onRescanSpentFinished);
         currentWallet.rescanBlockchainFinished.connect(onRescanBlockchainFinished);
         currentWallet.proxyAddress = Qt.binding(persistentSettings.getWalletProxyAddress);
@@ -804,7 +817,25 @@ ApplicationWindow {
         confirmationDialog.open();
     }
 
+    // never while a payment waits for "Try again": a rescan rebuilds the list of coins it refers to
+    function onFullRescanNeeded() {
+        if (paymentOpen)
+            rescanAfterPayment = true;
+        else
+            startFullRescan();
+    }
+
+    function closePayment() {
+        paymentOpen = false;
+        if (rescanAfterPayment) {
+            rescanAfterPayment = false;
+            startFullRescan();
+        }
+    }
+
     function startFullRescan() {
+        if (!currentWallet || rescanRunning)
+            return;
         middlePanel.rescanView.running = "full";
         if (!currentWallet.rescanBlockchainAsync()) {
             middlePanel.rescanView.running = "";
@@ -821,6 +852,17 @@ ApplicationWindow {
         middlePanel.rescanView.running = "";
         if (ok) {
             appWindow.showStatusMessage(qsTr("Full rescan finished"), 5);
+            if (viewOnly && !informationPopup.visible) {
+                informationPopup.title = qsTr("Import your key images again") + translationManager.emptyString;
+                informationPopup.text = qsTr("A full rescan clears them in a view-only wallet, so the balance shows too much until you import them again. You'll find it under Send, Advanced options.") + translationManager.emptyString;
+                informationPopup.icon = StandardIcon.Information;
+                informationPopup.onCloseCallback = null;
+                informationPopup.open();
+            }
+            currentWallet.storeAsync(function(success) {
+                if (!success)
+                    appWindow.showStatusMessage(qsTr("Failed to store the wallet"), 3);
+            });
         } else {
             showRescanError(error);
         }
@@ -1119,30 +1161,15 @@ ApplicationWindow {
         }
         console.log("Creating transaction: ")
 
+        txConfirmationPopup.clearFields();
         txConfirmationPopup.sweepUnmixable = true;
-        transaction = currentWallet.createSweepUnmixableTransaction();
+        txConfirmationPopup.bottomTextAnimation.running = false;
+        txConfirmationPopup.bottomText.text = qsTr("Creating transaction...") + translationManager.emptyString;
         txConfirmationPopup.open();
-        if (transaction.status !== PendingTransaction.Status_Ok) {
-            console.error("Can't create transaction: ", transaction.errorString);
-            txConfirmationPopup.errorText.text  = qsTr("Can't create transaction: ") + transaction.errorString + translationManager.emptyString
-            // deleting transaction object, we don't want memleaks
-            currentWallet.disposeTransaction(transaction);
-            transaction = null;
 
-        } else if (transaction.txCount == 0) {
-            console.error("No unmixable outputs to sweep");
-            txConfirmationPopup.errorText.text  = qsTr("No unmixable outputs to sweep") + translationManager.emptyString
-            // deleting transaction object, we don't want memleaks
-            currentWallet.disposeTransaction(transaction);
-            transaction = null;
-        } else {
-            console.log("Transaction created, amount: " + walletManager.displayAmount(transaction.amount)
-                    + ", fee: " + walletManager.displayAmount(transaction.fee));
-            txConfirmationPopup.transactionAmount = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.amount));
-            txConfirmationPopup.transactionFee = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.fee));
-            txConfirmationPopup.transactionCount = transaction.txCount;
-            // committing transaction
-        }
+        const requestId = ++transactionRequestId;
+        activeTransactionRequestId = requestId;
+        currentWallet.createSweepUnmixableTransactionAsync(requestId);
     }
 
     // called after user confirms transaction
@@ -1160,43 +1187,59 @@ ApplicationWindow {
             // Store to file
             transaction.setFilename(path);
         }
-        appWindow.showProcessingSplash(qsTr("Sending transaction ..."));
         const pendingTransaction = transaction;
         transaction = null;
-        currentWallet.commitTransactionAsync(pendingTransaction);
+        payment = {toFile: viewOnly, sent: [], maySent: false, count: pendingTransaction.txCount, description: txConfirmationPopup.transactionDescription};
+        commitPayment(pendingTransaction);
+    }
+
+    // true while a payment is on its way to the node. The wallet doesn't close then, so the result is always shown.
+    property bool sendingPayment: false
+    // true while a payment isn't finished and can be tried again
+    property bool paymentOpen: false
+    property bool rescanAfterPayment: false
+    // what is known about the payment that is being sent, also over several tries
+    property var payment: null
+
+    function commitPayment(pendingTransaction, again) {
+        appWindow.showProcessingSplash(payment.toFile ? qsTr("Saving transaction ...") : qsTr("Sending transaction ..."));
+        sendingPayment = true;
+        if (!currentWallet.commitTransactionAsync(pendingTransaction, again === true))
+            sendingPayment = false;
     }
 
     function onTransactionCommitted(success, transaction, txid) {
+        sendingPayment = false;
         hideProcessingSplash();
-        if (!success) {
-            console.log("Error committing transaction: " + transaction.errorString);
-            if (txid.length > 0) {
-                // a split payment that stopped halfway: keep it from being sent a second time by accident
-                informationPopup.title = qsTr("Only part of the payment was sent") + translationManager.emptyString
-                informationPopup.text  = qsTr("This payment was split into %1 transactions. %2 of them went out, then it stopped: %3\n\nDon't send the whole amount again. Wait a few minutes, check Transactions to see what was sent, and then send only what's missing.").arg(txid.length + transaction.txCount).arg(txid.length).arg(transaction.errorString)
-                if (txConfirmationPopup.transactionDescription.length > 0) {
-                    for (var j = 0; j < txid.length; ++j)
-                        currentWallet.setUserNote(txid[j], txConfirmationPopup.transactionDescription);
-                }
-                middlePanel.transferView.clearFields()
-                txConfirmationPopup.clearFields()
-            } else {
-                informationPopup.title = qsTr("Error") + translationManager.emptyString
-                informationPopup.text  = qsTr("Couldn't send the money: ") + transaction.errorString + "\n\n" + qsTr("If the connection to your node dropped, the payment may still have gone out. Wait a few minutes and check Transactions before you try again.")
-            }
+        // lists from C++ aren't real arrays: concat() would add them as one item
+        const newlySent = Array.prototype.slice.call(txid);
+        payment.sent = payment.sent.concat(newlySent);
+        const result = payment;
+        var keep = false;
+
+        if (result.description.length > 0) {
+            // also for the one without an answer: if it went out after all, its note is there
+            const noted = success || result.toFile ? newlySent : newlySent.concat(Array.prototype.slice.call(transaction.txid));
+            for (var i = 0; i < noted.length; ++i)
+                currentWallet.setUserNote(noted[i], result.description);
+        }
+
+        if (success) {
+            // Clear tx fields
+            middlePanel.transferView.clearFields()
+            txConfirmationPopup.clearFields()
+            successfulTxPopup.open(result.sent.join(", "))
+        } else if (result.toFile) {
+            console.log("Error saving transaction: " + transaction.errorString);
+            informationPopup.title = qsTr("Error") + translationManager.emptyString
+            informationPopup.text  = qsTr("Couldn't save the transaction. Nothing was sent.") + "\n\n" + transaction.errorString
             informationPopup.icon  = StandardIcon.Critical
             informationPopup.onCloseCallback = null;
             informationPopup.open();
         } else {
-            if (txConfirmationPopup.transactionDescription.length > 0) {
-                for (var i = 0; i < txid.length; ++i)
-                    currentWallet.setUserNote(txid[i], txConfirmationPopup.transactionDescription);
-            }
-
-            // Clear tx fields
-            middlePanel.transferView.clearFields()
-            txConfirmationPopup.clearFields()
-            successfulTxPopup.open(txid)
+            console.log("Error committing transaction: " + transaction.errorString);
+            keep = true;
+            showPaymentProblem(transaction);
         }
         // show the payment right away; the wallet's own refresh follows in the background
         currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
@@ -1204,12 +1247,99 @@ ApplicationWindow {
         currentWallet.subaddressAccount.getAll()
         updateBalance()
         currentWallet.startRefresh()
-        currentWallet.disposeTransaction(transaction)
+        paymentOpen = keep;
+        if (!keep)
+            currentWallet.disposeTransaction(transaction)
         currentWallet.storeAsync(function(success) {
             if (!success) {
                 appWindow.showStatusMessage(qsTr("Failed to store the wallet"), 3);
             }
         });
+        if (!keep)
+            closePayment();
+    }
+
+    // The node didn't take the payment, or its answer got lost. A split payment is sent one transaction at a time,
+    // from the end of the list, so the last one left is the one in question. Sending the very same signed
+    // transactions again is always safe: the network counts each of them only once. A new payment isn't.
+    function showPaymentProblem(transaction) {
+        const refused = transaction.errorString.indexOf("rejected by daemon") !== -1 || transaction.errorString.indexOf("daemon is busy") !== -1;
+        if (!refused)
+            payment.maySent = true;
+        const sent = payment.sent.length;
+        const left = Array.prototype.slice.call(transaction.txid);
+        const unsure = payment.maySent;
+        const wallet = currentWallet;
+
+        var text = "";
+        if (sent > 0)
+            text += qsTr("This payment was split into %1 transactions. %2 went out, then it stopped.").arg(payment.count).arg(sent) + " ";
+        if (unsure)
+            text += (sent > 0 ? qsTr("The next one may have gone out too: the node didn't confirm it.") : qsTr("The node didn't confirm your payment. It may still have gone out.")) + "\n\n"
+                + qsTr("Press \"Try again\". It sends the very same payment, so nobody can be paid twice. Don't make a new payment for this until you know what happened.");
+        else
+            text += (sent > 0 ? qsTr("The node refused the next one.") : qsTr("The node refused the payment, so nothing was sent.")) + "\n\n"
+                + (sent > 0 ? qsTr("Press \"Try again\" to send the rest. If you close this, don't send the whole amount again, only what's missing.") : qsTr("You can try again now, or close this and change the payment."));
+        text += "\n\n" + transaction.errorString;
+        if (unsure && left.length > 0)
+            text += "\n\n" + qsTr("Not confirmed: %1").arg(left[left.length - 1]);
+        for (var i = 0; i < sent; ++i)
+            text += "\n\n" + qsTr("Sent: %1").arg(payment.sent[i]);
+
+        confirmationDialog.title = (sent > 0 ? qsTr("Only part of the payment is confirmed") : unsure ? qsTr("Your payment isn't confirmed yet") : qsTr("The payment wasn't sent")) + translationManager.emptyString;
+        confirmationDialog.text = text;
+        confirmationDialog.icon = StandardIcon.Critical;
+        confirmationDialog.okText = qsTr("Try again") + translationManager.emptyString;
+        confirmationDialog.cancelText = qsTr("Close") + translationManager.emptyString;
+        confirmationDialog.onAcceptedCallback = function() {
+            if (currentWallet && currentWallet === wallet)
+                commitPayment(transaction, true);
+        }
+        confirmationDialog.onRejectedCallback = function() {
+            if (!currentWallet || currentWallet !== wallet)
+                return;
+            currentWallet.disposeTransaction(transaction);
+            closePayment();
+            // a filled in form would invite to pay a second time
+            if (sent > 0 || unsure) {
+                middlePanel.transferView.clearFields();
+                txConfirmationPopup.clearFields();
+            }
+        }
+        confirmationDialog.open();
+    }
+
+    // A signed file from an offline wallet
+    function submitTxFile(path) {
+        if (rescanRunning) {
+            appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
+            return;
+        }
+        appWindow.showProcessingSplash(qsTr("Sending transaction ..."));
+        sendingPayment = true;
+        if (!currentWallet.submitTxFileAsync(path))
+            sendingPayment = false;
+    }
+
+    function onTxFileSubmitted(sent, error, importError) {
+        sendingPayment = false;
+        hideProcessingSplash();
+        if (!sent) {
+            informationPopup.title = qsTr("The payment isn't confirmed") + translationManager.emptyString;
+            informationPopup.text = error + "\n\n" + qsTr("Some or all of it may still have gone out. Wait a few minutes and check Transactions. If it isn't there, submit the same file again: the same file can't pay twice. Don't create and sign a new payment until you know what happened to this one.");
+            informationPopup.icon = StandardIcon.Critical;
+        } else if (importError.length > 0) {
+            informationPopup.title = qsTr("Payment sent") + translationManager.emptyString;
+            informationPopup.text = qsTr("Your payment went out. Only the key images next to the file couldn't be read, so your balance may show too much until you import them under \"Key images\".") + "\n\n" + importError;
+            informationPopup.icon = StandardIcon.Information;
+        } else {
+            informationPopup.title = qsTr("Information") + translationManager.emptyString;
+            informationPopup.text = qsTr("Opacra sent successfully") + translationManager.emptyString;
+            informationPopup.icon = StandardIcon.Information;
+        }
+        informationPopup.onCloseCallback = null;
+        informationPopup.open();
+        currentWallet.startRefresh();
     }
 
     function doSearchInHistory(searchTerm) {
@@ -2391,6 +2521,8 @@ ApplicationWindow {
     onClosing: {
         close.accepted = false;
         console.log("blocking close event");
+        if (waitForPayment())
+            return;
         if(isAndroid) {
             console.log("blocking android exit");
             if(qrScannerEnabled)
@@ -2432,7 +2564,7 @@ ApplicationWindow {
     }
 
     function closeAccepted(){
-        if (isQuitting)
+        if (isQuitting || waitForPayment())
             return;
         isQuitting = true;
         console.log("close accepted");

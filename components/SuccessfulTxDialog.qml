@@ -55,6 +55,8 @@ Rectangle {
     Clipboard { id: clipboard }
 
     property var transactionID;
+    // a large payment can be split into several transactions
+    readonly property int idCount: transactionID ? String(transactionID).split(",").length : 0
 
     // same signals as Dialog has
     signal accepted()
@@ -114,10 +116,10 @@ Rectangle {
             Layout.rightMargin: 25
             borderDisabled: true
             readOnly: true
-            copyButton: true
             wrapMode: Text.Wrap
-            labelText: qsTr("Transaction ID:") + translationManager.emptyString
-            text: root.transactionID ? root.transactionID : "";
+            copyButton: root.idCount < 2
+            labelText: (root.idCount < 2 ? qsTr("Transaction ID:") : qsTr("Sent as %1 transactions").arg(root.idCount)) + translationManager.emptyString
+            text: root.idCount < 2 ? (root.transactionID ? root.transactionID : "") : qsTr("Press \"View progress\" to see them.") + translationManager.emptyString
             fontSize: 16
         }
 
@@ -148,7 +150,8 @@ Rectangle {
                 primary: false
                 KeyNavigation.tab: doneButton
                 onClicked: {
-                    doSearchInHistory(root.transactionID);
+                    // a split payment has several IDs: show the whole list, newest on top
+                    doSearchInHistory(root.idCount < 2 ? root.transactionID : "");
                     root.close()
                     root.rejected()
                 }

@@ -56,6 +56,12 @@ Item {
     width: checkBoxLayout.width
     opacity: enabled ? 1 : 0.7
 
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: checkBox.text
+    Accessible.checked: checkBox.checked
+    Accessible.onPressAction: checkBox.toggle()
+    Accessible.onToggleAction: checkBox.toggle()
+
     Keys.onEnterPressed: toggle()
     Keys.onReturnPressed: Keys.onEnterPressed(event)
     Keys.onSpacePressed: Keys.onEnterPressed(event)
