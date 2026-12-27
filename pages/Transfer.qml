@@ -82,7 +82,7 @@ Rectangle {
     property string startLinkText: "<style type='text/css'>a {text-decoration: none; color: #ffc98b; font-size: 14px;}</style><a href='#'>(%1)</a>".arg(qsTr("Start daemon")) + translationManager.emptyString
     property bool warningLongPidDescription: descriptionLine.text.match(/^[0-9a-f]{64}$/i)
     property bool paymentIdBlocked: paymentIdCheckbox.checked || warningLongPidDescription
-    property bool hasTransferWarnings: warningContent !== "" || paymentIdBlocked || appWindow.rescanRunning
+    property bool hasTransferWarnings: warningContent !== "" || paymentIdBlocked || appWindow.rescanRunning || appWindow.balanceUncertain
     property bool hasValidTransferInfo: !recipientModel.hasEmptyAddress()
                                      && !recipientModel.hasEmptyAmount()
                                      && !recipientModel.hasInvalidAddress()
@@ -179,13 +179,21 @@ Rectangle {
       spacing: 30
 
       RowLayout {
-          visible: root.warningContent !== "" || appWindow.rescanRunning
+          visible: root.warningContent !== "" || appWindow.rescanRunning || appWindow.balanceUncertain
 
           MoneroComponents.WarningBox {
-              text: warningContent !== "" ? warningContent : qsTr("A rescan is running. You can send again when it's finished.") + translationManager.emptyString
+              text: warningContent !== "" ? warningContent : (appWindow.rescanRunning ? qsTr("A rescan is running. You can send again when it's finished.") : qsTr("The wallet has to check its balance with a full rescan first. It starts by itself when the wallet is connected and synchronized. Your coins are safe.")) + translationManager.emptyString
               onLinkActivated: {
                   appWindow.startDaemon(appWindow.persistentSettings.daemonFlags);
               }
+          }
+      }
+
+      RowLayout {
+          visible: appWindow.keyImagesMissing && !appWindow.balanceUncertain
+
+          MoneroComponents.WarningBox {
+              text: qsTr("The last full rescan cleared your key images, so your balance can show too much. Import them again under Advanced options.") + translationManager.emptyString
           }
       }
 
@@ -1145,6 +1153,7 @@ Rectangle {
             console.log(walletManager.urlToLocalPath(importKeyImagesDialog.fileUrl))
             if (currentWallet.importKeyImages(walletManager.urlToLocalPath(importKeyImagesDialog.fileUrl))) {
                 appWindow.showStatusMessage(qsTr("Key images successfully imported to wallet") + translationManager.emptyString, 3);
+                appWindow.updateBalance();
             } else {
                 appWindow.showStatusMessage(currentWallet.errorString, 5);
             }

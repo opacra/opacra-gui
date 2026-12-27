@@ -238,12 +238,14 @@ private:
     mutable QMutex m_mutex;
     QPointer<Wallet> m_currentWallet;
     PassphraseReceiver * m_passphraseReceiver;
+    bool m_passphraseCancelled = false;
+    void setPassphraseReceiver(PassphraseReceiver *receiver);
     QMutex m_mutex_passphraseReceiver;
     QString m_proxyAddress;
     mutable QMutex m_proxyMutex;
     std::function<void()> m_interruptMiningChange;
     QMutex m_interruptMiningChangeMutex;
-    bool m_shuttingDown = false;
+    std::atomic<bool> m_shuttingDown{false};
     std::atomic<int> m_cancelledMiningStart{0};
     FutureScheduler m_scheduler;
 };

@@ -358,6 +358,11 @@ public:
     //! Answers with rescanBlockchainFinished
     Q_INVOKABLE bool rescanBlockchainAsync();
 
+    //! The balance can be wrong until a full rescan has finished. Remembered in the wallet file.
+    Q_INVOKABLE bool balanceUncertain() const;
+    //! A rescan made this view-only wallet forget which coins are spent. Remembered until key images are imported.
+    Q_INVOKABLE bool keyImagesMissing() const;
+
     // check if fork rules should be used
     Q_INVOKABLE bool useForkRules(quint8 version, quint64 earlyBlocks = 0) const;
 
@@ -415,7 +420,7 @@ signals:
     // on failure txid holds the parts of a split payment that were already sent
     void transactionCommitted(bool status, PendingTransaction *t, const QStringList& txid);
     //! importError is set when the payment went out, but the key images next to the file couldn't be read
-    //! the balance is only right again after a full rescan
+    //! the balance is only right again after a full rescan; repeated after every refresh until it is done
     void fullRescanNeeded();
     void txFileSubmitted(bool sent, const QString &error, const QString &importError);
     void heightRefreshed(quint64 walletHeight, quint64 daemonHeight, quint64 targetHeight) const;
@@ -477,6 +482,11 @@ private:
     void setProxyAddress(QString address);
     void startRefreshThread();
     bool whenIdle(const std::function<bool()> &work);
+    // all of them with m_asyncMutex held
+    bool remember(const char *attribute, std::atomic<bool> &flag, bool value);
+    bool nodeSynchronized() const;
+    bool everythingRead() const;
+    void rescanDone();
 
 private:
     friend class WalletManager;
@@ -512,8 +522,15 @@ private:
     mutable bool m_busy = false;
     // counts the blocks the wallet has read, to tell whether a rescan really ran
     std::atomic<quint64> m_blocksRead{0};
-    // the program can have ended between sending a payment again and the rescan after it
+    // payments that were sent again are looked for once after opening
     bool m_staleChecked = false;
+    // The next three are written under m_asyncMutex.
+    std::atomic<bool> m_rescanNeeded{false};
+    // A rescan has emptied the wallet and hasn't read everything again yet. The file keeps the last
+    // complete state until then.
+    std::atomic<bool> m_rescanUnfinished{false};
+    std::atomic<bool> m_keyImagesMissing{false};
+    bool m_hadSpent = false;
     QMutex m_connectionStatusMutex;
     bool m_connectionStatusRunning;
     QString m_daemonUsername;

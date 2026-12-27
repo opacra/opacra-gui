@@ -251,6 +251,8 @@ ApplicationWindow {
     }
 
     function initialize() {
+        if (waitForPayment())
+            return;
         console.log("initializing..")
 
         // Reload transfer page with translations enabled
@@ -304,6 +306,8 @@ ApplicationWindow {
     }
 
     function closeWallet(callback) {
+        if (waitForPayment())
+            return;
 
         // Disconnect all listeners
         if (typeof currentWallet === "undefined" || currentWallet === null) {
@@ -342,7 +346,8 @@ ApplicationWindow {
         currentWallet = undefined;
         // their answers no longer arrive from this wallet
         paymentOpen = false;
-        rescanAfterPayment = false;
+        balanceUncertain = false;
+        keyImagesMissing = false;
         middlePanel.rescanView.clearFields();
         middlePanel.miningView.clearFields();
 
@@ -365,6 +370,8 @@ ApplicationWindow {
 
         viewOnly = currentWallet.viewOnly;
         backgroundSyncType = currentWallet.getBackgroundSyncType();
+        balanceUncertain = currentWallet.balanceUncertain();
+        keyImagesMissing = currentWallet.keyImagesMissing();
 
         // New wallets saves the testnet flag in keys file.
         if(persistentSettings.nettype != currentWallet.nettype) {
@@ -448,9 +455,12 @@ ApplicationWindow {
         if (!currentWallet)
             return;
 
+        balanceUncertain = currentWallet.balanceUncertain();
+        keyImagesMissing = currentWallet.keyImagesMissing();
+
         var balance = "?.??";
         var balanceU = "?.??";
-        if(!hideBalanceForced && !persistentSettings.hideBalance){
+        if(!hideBalanceForced && !persistentSettings.hideBalance && !balanceUncertain){
             balance = walletManager.displayAmount(currentWallet.balance());
             balanceU = walletManager.displayAmount(currentWallet.unlockedBalance());
         }
@@ -463,8 +473,7 @@ ApplicationWindow {
         leftPanel.balanceString = balance
         leftPanel.balanceUnlockedString = balanceU
         if (middlePanel.state === "Account") {
-            middlePanel.accountView.balanceAllText = walletManager.displayAmount(appWindow.currentWallet.balanceAll()) + " OPCA";
-            middlePanel.accountView.unlockedBalanceAllText = walletManager.displayAmount(appWindow.currentWallet.unlockedBalanceAll()) + " OPCA";
+            middlePanel.accountView.updateBalanceAll();
         }
     }
 
@@ -795,7 +804,7 @@ ApplicationWindow {
             currentWallet.history.refresh(currentWallet.currentSubaddressAccount)
 
         // Opacra v1.0.2: a wallet made by an earlier version rescans once before it can send
-        if (daemonSynced && !fundRescanPromptShown && !confirmationDialog.visible && !txConfirmationPopup.visible && !rescanRunning && !currentWallet.viewOnly && currentWallet.needsFullRescan())
+        if (daemonSynced && !fundRescanPromptShown && !currentWallet.balanceUncertain() && !confirmationDialog.visible && !txConfirmationPopup.visible && !rescanRunning && !currentWallet.viewOnly && currentWallet.needsFullRescan())
             showFundRescanDialog();
 
         onWalletUpdate();
@@ -817,31 +826,28 @@ ApplicationWindow {
         confirmationDialog.open();
     }
 
-    // never while a payment waits for "Try again": a rescan rebuilds the list of coins it refers to
+    // The wallet asks again after every refresh until a rescan has finished, so "not now" is fine.
+    // Never while a payment is being made or waits for "Try again": a rescan rebuilds the list of coins it refers to.
     function onFullRescanNeeded() {
-        if (paymentOpen)
-            rescanAfterPayment = true;
-        else
-            startFullRescan();
+        updateBalance();
+        if (sendingPayment || paymentOpen || transaction || txConfirmationPopup.visible)
+            return;
+        startFullRescan(true);
     }
 
-    function closePayment() {
-        paymentOpen = false;
-        if (rescanAfterPayment) {
-            rescanAfterPayment = false;
-            startFullRescan();
-        }
-    }
+    // started by the wallet itself: no window when it fails, because it tries again
+    property bool rescanQuiet: false
 
-    function startFullRescan() {
+    function startFullRescan(quiet) {
         if (!currentWallet || rescanRunning)
             return;
+        rescanQuiet = quiet === true;
         middlePanel.rescanView.running = "full";
         if (!currentWallet.rescanBlockchainAsync()) {
             middlePanel.rescanView.running = "";
             return;
         }
-        appWindow.showStatusMessage(qsTr("Rescanning wallet. This can take a few minutes."), 6);
+        appWindow.showStatusMessage(rescanQuiet ? qsTr("Checking your balance with a full rescan. This can take a few minutes.") : qsTr("Rescanning wallet. This can take a few minutes."), 6);
     }
 
     readonly property bool rescanRunning: middlePanel.rescanView.running !== ""
@@ -850,19 +856,11 @@ ApplicationWindow {
         if (!currentWallet) // late message from a wallet that has just been closed
             return;
         middlePanel.rescanView.running = "";
+        updateBalance();
         if (ok) {
             appWindow.showStatusMessage(qsTr("Full rescan finished"), 5);
-            if (viewOnly && !informationPopup.visible) {
-                informationPopup.title = qsTr("Import your key images again") + translationManager.emptyString;
-                informationPopup.text = qsTr("A full rescan clears them in a view-only wallet, so the balance shows too much until you import them again. You'll find it under Send, Advanced options.") + translationManager.emptyString;
-                informationPopup.icon = StandardIcon.Information;
-                informationPopup.onCloseCallback = null;
-                informationPopup.open();
-            }
-            currentWallet.storeAsync(function(success) {
-                if (!success)
-                    appWindow.showStatusMessage(qsTr("Failed to store the wallet"), 3);
-            });
+        } else if (rescanQuiet) {
+            console.error("Rescan failed, trying again later: ", error);
         } else {
             showRescanError(error);
         }
@@ -882,7 +880,7 @@ ApplicationWindow {
     function showRescanError(error) {
         console.error("Rescan failed: ", error);
         informationPopup.title = qsTr("The rescan didn't finish") + translationManager.emptyString;
-        informationPopup.text = qsTr("Your coins are safe. Check that the wallet is connected and synchronized, then try again.") + "\n\n" + error;
+        informationPopup.text = qsTr("Your coins are safe.") + (balanceUncertain ? "" : " " + qsTr("Check that the wallet is connected and synchronized, then try again.")) + "\n\n" + error;
         informationPopup.icon = StandardIcon.Critical;
         informationPopup.onCloseCallback = null;
         informationPopup.open();
@@ -1091,7 +1089,7 @@ ApplicationWindow {
                     ", priority: ", priority,
                     ", description: ", description);
 
-        if (rescanRunning) {
+        if (rescanRunning || balanceUncertain) {
             appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
             return;
         }
@@ -1155,7 +1153,7 @@ ApplicationWindow {
 
 
     function handleSweepUnmixable() {
-        if (rescanRunning) {
+        if (rescanRunning || balanceUncertain) {
             appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
             return;
         }
@@ -1197,7 +1195,9 @@ ApplicationWindow {
     property bool sendingPayment: false
     // true while a payment isn't finished and can be tried again
     property bool paymentOpen: false
-    property bool rescanAfterPayment: false
+    // the wallet knows that its balance can be wrong, and repairs it with a full rescan as soon as it can
+    property bool balanceUncertain: false
+    property bool keyImagesMissing: false
     // what is known about the payment that is being sent, also over several tries
     property var payment: null
 
@@ -1205,7 +1205,7 @@ ApplicationWindow {
         appWindow.showProcessingSplash(payment.toFile ? qsTr("Saving transaction ...") : qsTr("Sending transaction ..."));
         sendingPayment = true;
         if (!currentWallet.commitTransactionAsync(pendingTransaction, again === true))
-            sendingPayment = false;
+            onTransactionCommitted(false, pendingTransaction, []);
     }
 
     function onTransactionCommitted(success, transaction, txid) {
@@ -1213,6 +1213,8 @@ ApplicationWindow {
         hideProcessingSplash();
         // lists from C++ aren't real arrays: concat() would add them as one item
         const newlySent = Array.prototype.slice.call(txid);
+        if (newlySent.length > 0)
+            payment.maySent = false; // the doubt was about one that is settled now
         payment.sent = payment.sent.concat(newlySent);
         const result = payment;
         var keep = false;
@@ -1255,15 +1257,15 @@ ApplicationWindow {
                 appWindow.showStatusMessage(qsTr("Failed to store the wallet"), 3);
             }
         });
-        if (!keep)
-            closePayment();
     }
 
     // The node didn't take the payment, or its answer got lost. A split payment is sent one transaction at a time,
     // from the end of the list, so the last one left is the one in question. Sending the very same signed
     // transactions again is always safe: the network counts each of them only once. A new payment isn't.
     function showPaymentProblem(transaction) {
-        const refused = transaction.errorString.indexOf("rejected by daemon") !== -1 || transaction.errorString.indexOf("daemon is busy") !== -1;
+        // Only a clear no counts as one. A node that is busy may have passed the payment on already, and
+        // "double spend" can mean that this very payment is known elsewhere.
+        const refused = transaction.errorString.indexOf("rejected by daemon") !== -1 && transaction.errorString.indexOf("double spend") === -1;
         if (!refused)
             payment.maySent = true;
         const sent = payment.sent.length;
@@ -1278,9 +1280,10 @@ ApplicationWindow {
             text += (sent > 0 ? qsTr("The next one may have gone out too: the node didn't confirm it.") : qsTr("The node didn't confirm your payment. It may still have gone out.")) + "\n\n"
                 + qsTr("Press \"Try again\". It sends the very same payment, so nobody can be paid twice. Don't make a new payment for this until you know what happened.");
         else
-            text += (sent > 0 ? qsTr("The node refused the next one.") : qsTr("The node refused the payment, so nothing was sent.")) + "\n\n"
+            text += (sent > 0 ? qsTr("The node refused the next one.") : qsTr("The node refused the payment.")) + "\n\n"
                 + (sent > 0 ? qsTr("Press \"Try again\" to send the rest. If you close this, don't send the whole amount again, only what's missing.") : qsTr("You can try again now, or close this and change the payment."));
-        text += "\n\n" + transaction.errorString;
+        if (transaction.errorString.length > 0)
+            text += "\n\n" + transaction.errorString;
         if (unsure && left.length > 0)
             text += "\n\n" + qsTr("Not confirmed: %1").arg(left[left.length - 1]);
         for (var i = 0; i < sent; ++i)
@@ -1299,7 +1302,7 @@ ApplicationWindow {
             if (!currentWallet || currentWallet !== wallet)
                 return;
             currentWallet.disposeTransaction(transaction);
-            closePayment();
+            paymentOpen = false;
             // a filled in form would invite to pay a second time
             if (sent > 0 || unsure) {
                 middlePanel.transferView.clearFields();
@@ -1311,14 +1314,14 @@ ApplicationWindow {
 
     // A signed file from an offline wallet
     function submitTxFile(path) {
-        if (rescanRunning) {
+        if (rescanRunning || balanceUncertain) {
             appWindow.showStatusMessage(qsTr("Wait until the rescan is finished"), 5);
             return;
         }
         appWindow.showProcessingSplash(qsTr("Sending transaction ..."));
         sendingPayment = true;
         if (!currentWallet.submitTxFileAsync(path))
-            sendingPayment = false;
+            onTxFileSubmitted(false, "", "");
     }
 
     function onTxFileSubmitted(sent, error, importError) {
@@ -1326,7 +1329,7 @@ ApplicationWindow {
         hideProcessingSplash();
         if (!sent) {
             informationPopup.title = qsTr("The payment isn't confirmed") + translationManager.emptyString;
-            informationPopup.text = error + "\n\n" + qsTr("Some or all of it may still have gone out. Wait a few minutes and check Transactions. If it isn't there, submit the same file again: the same file can't pay twice. Don't create and sign a new payment until you know what happened to this one.");
+            informationPopup.text = (error.length > 0 ? error + "\n\n" : "") + qsTr("Some or all of it may still have gone out. Wait a few minutes and check Transactions. If it isn't there, submit the same file again: the same file can't pay twice. Don't create and sign a new payment until you know what happened to this one.");
             informationPopup.icon = StandardIcon.Critical;
         } else if (importError.length > 0) {
             informationPopup.title = qsTr("Payment sent") + translationManager.emptyString;
@@ -1339,6 +1342,7 @@ ApplicationWindow {
         }
         informationPopup.onCloseCallback = null;
         informationPopup.open();
+        updateBalance();
         currentWallet.startRefresh();
     }
 
@@ -1472,6 +1476,8 @@ ApplicationWindow {
 
     // close wallet and show wizard
     function showWizard(){
+        if (waitForPayment())
+            return;
         walletInitialized = false;
         closeWallet(function() {
             wizard.restart();
@@ -2647,6 +2653,7 @@ ApplicationWindow {
     function checkInUserActivity() {
         if(rootItem.state !== "normal") return;
         if(!persistentSettings.lockOnUserInActivity) return;
+        if(sendingPayment) return; // locks right after its result has arrived
         if(passwordDialog.visible) return;
         var inputDialogVisible = inputDialog && inputDialog.visible
         var successfulTxPopupVisible = successfulTxPopup && successfulTxPopup.visible

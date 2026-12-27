@@ -41,6 +41,8 @@
 #include <QUrl>
 #include <QtConcurrent/QtConcurrent>
 #include <QThreadPool>
+#include <QNetworkProxy>
+#include <QTcpSocket>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QString>
@@ -65,6 +67,11 @@ public:
   {
       qDebug() << __FUNCTION__;
       m_phelper.onPassphraseEntered(passphrase, enter_on_device, entry_abort);
+  }
+
+  virtual void cancelPassphraseRequests() override
+  {
+      m_phelper.cancel();
   }
 
   virtual Monero::optional<std::string> onDevicePassphraseRequest(bool & on_device) override
@@ -108,9 +115,7 @@ Wallet *WalletManager::openWallet(const QString &path, const QString &password, 
 {
     QMutexLocker locker(&m_mutex);
     WalletPassphraseListenerImpl tmpListener(this);
-    m_mutex_passphraseReceiver.lock();
-    m_passphraseReceiver = &tmpListener;
-    m_mutex_passphraseReceiver.unlock();
+    setPassphraseReceiver(&tmpListener);
     const auto cleanup = sg::make_scope_guard([this]() noexcept {
         QMutexLocker passphrase_locker(&m_mutex_passphraseReceiver);
         this->m_passphraseReceiver = nullptr;
@@ -178,9 +183,7 @@ Wallet *WalletManager::createWalletFromDevice(const QString &path, const QString
 {
     QMutexLocker locker(&m_mutex);
     WalletPassphraseListenerImpl tmpListener(this);
-    m_mutex_passphraseReceiver.lock();
-    m_passphraseReceiver = &tmpListener;
-    m_mutex_passphraseReceiver.unlock();
+    setPassphraseReceiver(&tmpListener);
     const auto cleanup = sg::make_scope_guard([this]() noexcept {
         QMutexLocker passphrase_locker(&m_mutex_passphraseReceiver);
         this->m_passphraseReceiver = nullptr;
@@ -349,6 +352,20 @@ double WalletManager::miningHashRate() const
     return m_pimpl->miningHashRate();
 }
 
+// True when nothing listens at the node's address on this computer. A timeout or any other problem doesn't count.
+static bool nodeIsGone(const QString &address)
+{
+    const QUrl url("http://" + address);
+    if (!url.isValid() || url.port() <= 0)
+    {
+        return false;
+    }
+    QTcpSocket socket;
+    socket.setProxy(QNetworkProxy::NoProxy);
+    socket.connectToHost(url.host(), static_cast<quint16>(url.port()));
+    return !socket.waitForConnected(8000) && socket.error() == QAbstractSocket::ConnectionRefusedError;
+}
+
 // One request to the node with its own connection, so that a slow answer never holds up the wallet's other calls.
 WalletManager::NodeAnswer WalletManager::nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
 {
@@ -442,8 +459,14 @@ bool WalletManager::setMiningAsync(int id, const QString &node, const QString &a
         const NodeAnswer stopped = stop(300);
         if (threads == 0)
         {
-            // nothing listens on this computer's node port: the node is gone, and its miner with it
-            success = stopped != NodeAnswer::None;
+            success = stopped == NodeAnswer::Ok;
+            if (!success && m_shuttingDown)
+            {
+                // The program is closing and may have cut the request off before the node got it
+                success = stop(10) == NodeAnswer::Ok;
+            }
+            // Without a node there's no miner either
+            success = success || nodeIsGone(node);
             return;
         }
         if (stopped != NodeAnswer::Ok || m_cancelledMiningStart == id)
@@ -674,8 +697,26 @@ WalletManager::~WalletManager()
             m_interruptMiningChange();
         }
     }
-    onPassphraseEntered("", false, true); // a device question that is still open gets no other answer
+    {
+        // a device question that is open now or comes later gets no other answer
+        QMutexLocker locker(&m_mutex_passphraseReceiver);
+        m_passphraseCancelled = true;
+        if (m_passphraseReceiver != nullptr)
+        {
+            m_passphraseReceiver->cancelPassphraseRequests();
+        }
+    }
     m_scheduler.shutdownWaitForFinished();
+}
+
+void WalletManager::setPassphraseReceiver(PassphraseReceiver *receiver)
+{
+    QMutexLocker locker(&m_mutex_passphraseReceiver);
+    m_passphraseReceiver = receiver;
+    if (m_passphraseCancelled)
+    {
+        receiver->cancelPassphraseRequests();
+    }
 }
 
 void WalletManager::onWalletPassphraseNeeded(bool on_device)

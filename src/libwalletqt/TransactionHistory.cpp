@@ -195,11 +195,16 @@ void TransactionHistory::outgoing(QSet<QString> &confirmed, QSet<QString> &waiti
     }
 }
 
-bool TransactionHistory::isConfirmed(const QString &id)
+bool TransactionHistory::allConfirmed(const QStringList &ids)
 {
     QSet<QString> confirmed, waiting;
     outgoing(confirmed, waiting);
-    return confirmed.contains(id);
+    for (const QString &id : ids)
+    {
+        if (!confirmed.contains(id))
+            return false;
+    }
+    return !ids.isEmpty();
 }
 
 bool TransactionHistory::hasStalePending()
@@ -207,6 +212,13 @@ bool TransactionHistory::hasStalePending()
     QSet<QString> confirmed, waiting;
     outgoing(confirmed, waiting);
     return confirmed.intersects(waiting);
+}
+
+bool TransactionHistory::hasOutgoing()
+{
+    QSet<QString> confirmed, waiting;
+    outgoing(confirmed, waiting);
+    return !confirmed.isEmpty() || !waiting.isEmpty();
 }
 
 int TransactionHistory::minedBlocks() const

@@ -52,6 +52,8 @@ public:
 class PassphraseReceiver {
 public:
     virtual void onPassphraseEntered(const QString &passphrase, bool enter_on_device, bool entry_abort) = 0;
+    //! nobody can answer any more: ends the open question and every later one
+    virtual void cancelPassphraseRequests() = 0;
 };
 
 class PassphraseHelper {

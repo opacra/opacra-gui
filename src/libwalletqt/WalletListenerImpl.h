@@ -60,7 +60,7 @@ public:
 
     virtual Monero::optional<std::string> onDevicePassphraseRequest(bool & on_device) override;
 
-    void cancelPassphraseRequests();
+    virtual void cancelPassphraseRequests() override;
 
 private:
     Wallet * m_wallet;

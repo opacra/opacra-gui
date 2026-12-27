@@ -65,6 +65,8 @@ namespace {
     static const int WALLET_CONNECTION_STATUS_CACHE_TTL_SECONDS = 5;
 
     static constexpr char ATTRIBUTE_SUBADDRESS_ACCOUNT[] ="gui.subaddress_account";
+    static constexpr char ATTRIBUTE_RESCAN_NEEDED[] ="gui.rescan_needed";
+    static constexpr char ATTRIBUTE_KEY_IMAGES_MISSING[] ="gui.key_images_missing";
 
     QVariantMap messageSignatureResultToVariantMap(const Monero::Wallet::MessageSignatureResult &result)
     {
@@ -233,7 +235,7 @@ QString Wallet::errorString() const
 
 bool Wallet::setPassword(const QString &password)
 {
-    return m_walletImpl->setPassword(password.toStdString());
+    return whenIdle([&] { return m_walletImpl->setPassword(password.toStdString()); });
 }
 
 QString Wallet::address(quint32 accountIndex, quint32 addressIndex) const
@@ -252,6 +254,9 @@ void Wallet::storeAsync(const QJSValue &callback, const QString &path /* = "" */
         [this, path] {
             QMutexLocker locker(&m_asyncMutex);
 
+            // half a rescan never replaces the last complete state
+            if (m_rescanUnfinished && path.isEmpty())
+                return QJSValueList{QJSValue(true)};
             return QJSValueList{QJSValue(m_walletImpl->store(path.toStdString()))};
         },
         callback);
@@ -274,6 +279,11 @@ bool Wallet::init(const QString &daemonAddress, const QString &daemonUsername, c
     }
     if (isRecovering || isRecoveringFromDevice) {
         m_walletImpl->setRefreshFromBlockHeight(restoreHeight);
+    }
+    else if (balanceUncertain()) {
+        // A rescan that has only just begun leaves the wallet at block 1. The library takes that for a brand
+        // new wallet and would skip everything before today.
+        m_walletImpl->setRecoveringFromSeed(true);
     }
 
     {
@@ -465,7 +475,7 @@ void Wallet::deviceShowAddressAsync(quint32 accountIndex, quint32 addressIndex, 
 void Wallet::refreshHeightAsync()
 {
     m_scheduler.run([this] {
-        quint64 daemonHeight;
+        quint64 daemonHeight = 0;
         QPair<bool, QFuture<void>> daemonHeightFuture = m_scheduler.run([this, &daemonHeight] {
             daemonHeight = daemonBlockChainHeight();
         });
@@ -474,12 +484,13 @@ void Wallet::refreshHeightAsync()
             return;
         }
 
-        quint64 targetHeight;
+        quint64 targetHeight = 0;
         QPair<bool, QFuture<void>> targetHeightFuture = m_scheduler.run([this, &targetHeight] {
             targetHeight = daemonBlockChainTargetHeight();
         });
         if (!targetHeightFuture.first)
         {
+            daemonHeightFuture.second.waitForFinished(); // it still writes to a variable of this function
             return;
         }
 
@@ -544,7 +555,13 @@ bool Wallet::exportKeyImages(const QString& path, bool all)
 
 bool Wallet::importKeyImages(const QString& path)
 {
-    return whenIdle([&] { return m_walletImpl->importKeyImages(path.toStdString()); });
+    return whenIdle([&] {
+        if (!m_walletImpl->importKeyImages(path.toStdString()))
+            return false;
+        if (m_keyImagesMissing)
+            remember(ATTRIBUTE_KEY_IMAGES_MISSING, m_keyImagesMissing, false);
+        return true;
+    });
 }
 
 bool Wallet::exportOutputs(const QString& path, bool all) {
@@ -562,7 +579,7 @@ bool Wallet::scanTransactions(const QVector<QString> &txids)
     {
         c.push_back(v.toStdString());
     }
-    return m_walletImpl->scanTransactions(c);
+    return whenIdle([&] { return m_walletImpl->scanTransactions(c); });
 }
 
 void Wallet::setupBackgroundSync(const Wallet::BackgroundSyncType background_sync_type, const QString &wallet_password)
@@ -646,12 +663,28 @@ bool Wallet::refresh(bool historyAndSubaddresses /* = true */)
             m_subaddress->refresh(currentSubaddressAccount());
             m_subaddressAccount->getAll();
         }
-        if (result)
-            emit updated();
-        if (result && !m_staleChecked)
+        bool rescanAgain = m_rescanNeeded && !m_rescanUnfinished;
+        if (result && m_rescanUnfinished && nodeSynchronized() && m_walletImpl->blockChainHeight() >= m_walletImpl->daemonBlockChainHeight())
+        {
+            // an interrupted rescan went on with the ordinary refresh
+            if (m_walletImpl->needsFullRescan())
+                rescanAgain = true;
+            else
+                rescanDone();
+        }
+        if (result && !m_staleChecked && !balanceUncertain())
         {
             m_staleChecked = true;
             if (m_history->hasStalePending())
+            {
+                remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, true);
+                rescanAgain = true;
+            }
+        }
+        if (result)
+        {
+            emit updated();
+            if (rescanAgain)
                 emit fullRescanNeeded();
         }
         return result;
@@ -795,25 +828,24 @@ bool Wallet::submitTxFileAsync(const QString &fileName)
         bool sent = false;
         QString error;
         QString importError;
-        bool stale = false;
+        // the interface waits for the answer, so it comes whatever happens
+        const auto answer = sg::make_scope_guard([this, &sent, &error, &importError]() noexcept {
+            emit txFileSubmitted(sent, error, importError);
+        });
+        QMutexLocker locker(&m_asyncMutex);
+        sent = m_walletImpl->submitTransaction(fileName.toStdString());
+        m_walletImpl->pauseRefresh(); // see createTransactionAsync
+        if (!sent)
         {
-            QMutexLocker locker(&m_asyncMutex);
-            sent = m_walletImpl->submitTransaction(fileName.toStdString());
-            if (!sent)
-            {
-                error = QString::fromStdString(m_walletImpl->errorString());
-            }
-            else if (!m_walletImpl->importKeyImages(fileName.toStdString() + "_keyImages"))
-            {
-                importError = QString::fromStdString(m_walletImpl->errorString());
-            }
-            m_walletImpl->pauseRefresh();
-            stale = m_history->hasStalePending();
+            error = QString::fromStdString(m_walletImpl->errorString());
         }
-        emit txFileSubmitted(sent, error, importError);
-        if (stale)
+        else if (!m_walletImpl->importKeyImages(fileName.toStdString() + "_keyImages"))
         {
-            emit fullRescanNeeded();
+            importError = QString::fromStdString(m_walletImpl->errorString());
+        }
+        if (m_history->hasStalePending())
+        {
+            remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, true);
         }
     }).first;
 }
@@ -821,39 +853,43 @@ bool Wallet::submitTxFileAsync(const QString &fileName)
 bool Wallet::commitTransactionAsync(PendingTransaction *t, bool again /* = false */)
 {
     return m_scheduler.run([this, t, again] {
-        QStringList txIdList = t->txid();  // retrieve before commit
         bool success = false;
-        bool stale = false;
+        QStringList sentIds;
+        // the interface waits for the answer, so it comes whatever happens
+        const auto answer = sg::make_scope_guard([this, t, &success, &sentIds]() noexcept {
+            emit transactionCommitted(success, t, sentIds);
+        });
+        QMutexLocker locker(&m_asyncMutex);
+        const QStringList ids = t->txid();
+        if (again && m_history->allConfirmed(ids))
         {
-            QMutexLocker locker(&m_asyncMutex);
-            if (again && txIdList.size() == 1 && m_history->isConfirmed(txIdList.first()))
-            {
-                // It went out the first time, and the wallet has seen it in a block since
-                success = true;
-            }
-            else
-            {
-                success = t->commit();
-                m_walletImpl->pauseRefresh();
-                stale = again && m_history->hasStalePending();
-            }
+            // All of it went out before, and the wallet has seen it in a block since
+            sentIds = ids;
+            success = true;
+            return;
         }
+        success = t->commit();
+        if (success)
+        {
+            sentIds = ids;
+        }
+        m_walletImpl->pauseRefresh();
         if (!success)
         {
+            sentIds = ids;
             // A large payment can be split into several transactions, which are sent one by one.
             // Sent ones leave the list, so what is missing from it now has gone out.
             const QStringList unsentIds = t->txid();
             for (const QString &unsent : unsentIds)
             {
-                txIdList.removeAll(unsent);
+                sentIds.removeAll(unsent);
             }
             // The library keeps the error of an earlier try. With nothing left to send, this one worked.
-            success = unsentIds.isEmpty() && !txIdList.isEmpty();
+            success = unsentIds.isEmpty() && !sentIds.isEmpty();
         }
-        emit transactionCommitted(success, t, txIdList);
-        if (stale)
+        if (again && m_history->hasStalePending())
         {
-            emit fullRescanNeeded();
+            remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, true);
         }
     }).first;
 }
@@ -1192,6 +1228,52 @@ bool Wallet::needsFullRescan()
     return needed;
 }
 
+bool Wallet::balanceUncertain() const
+{
+    return m_rescanNeeded || m_rescanUnfinished;
+}
+
+bool Wallet::keyImagesMissing() const
+{
+    return m_keyImagesMissing;
+}
+
+// Saved right away, so that it's still known after a crash
+bool Wallet::remember(const char *attribute, std::atomic<bool> &flag, bool value)
+{
+    flag = value;
+    setCacheAttribute(attribute, value ? "1" : "");
+    if (m_rescanUnfinished)
+        return true; // the file knows it already, and only takes a complete wallet
+    if (m_walletImpl->store(""))
+        return true;
+    qWarning() << "Couldn't save the wallet file";
+    return false;
+}
+
+bool Wallet::nodeSynchronized() const
+{
+    const quint64 height = m_walletImpl->daemonBlockChainHeight();
+    return height > 1 && height >= m_walletImpl->daemonBlockChainTargetHeight();
+}
+
+bool Wallet::everythingRead() const
+{
+    return nodeSynchronized() && m_walletImpl->blockChainHeight() >= m_walletImpl->daemonBlockChainHeight() && !m_walletImpl->needsFullRescan();
+}
+
+void Wallet::rescanDone()
+{
+    m_rescanUnfinished = false;
+    if (m_hadSpent)
+    {
+        m_hadSpent = false;
+        m_keyImagesMissing = true;
+        setCacheAttribute(ATTRIBUTE_KEY_IMAGES_MISSING, "1");
+    }
+    remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, false);
+}
+
 bool Wallet::rescanBlockchainAsync()
 {
     return m_scheduler.run([this] {
@@ -1206,47 +1288,62 @@ bool Wallet::rescanBlockchainAsync()
                 refreshingSet(false);
             });
             QMutexLocker locker(&m_asyncMutex);
-            const auto nodeSynchronized = [this] {
-                const quint64 height = m_walletImpl->daemonBlockChainHeight();
-                return height > 1 && height >= m_walletImpl->daemonBlockChainTargetHeight();
-            };
             // Without a synchronized node the wallet library drops the request and still reports success
             if (m_walletImpl->connected() != Monero::Wallet::ConnectionStatus_Connected)
             {
                 error = tr("The wallet isn't connected to a node.");
+                return;
             }
-            else if (!nodeSynchronized())
+            const QString nodeBehind = tr("The node is still catching up with the network. Try again when it's done.");
+            if (!nodeSynchronized())
             {
-                error = tr("The node is still catching up with the network. Try again when it's done.");
+                error = nodeBehind;
+                return;
+            }
+            const bool neededBefore = m_rescanNeeded;
+            // A view-only wallet can't find out by itself which coins are spent; a rescan makes it forget
+            m_hadSpent = m_hadSpent || (m_walletImpl->watchOnly() && m_history->hasOutgoing());
+            // First of all the file learns that a rescan is needed. If the program ends halfway, the next start repeats it.
+            if (!remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, true))
+            {
+                error = tr("The wallet file couldn't be saved.") + " " + QString::fromStdString(m_walletImpl->errorString());
+                m_rescanNeeded = neededBefore;
+                setCacheAttribute(ATTRIBUTE_RESCAN_NEEDED, neededBefore ? "1" : "");
+                return;
+            }
+            const quint64 heightBefore = m_walletImpl->blockChainHeight();
+            const quint64 blocksReadBefore = m_blocksRead;
+            const quint64 nodeHeight = m_walletImpl->daemonBlockChainHeight();
+            const bool wasUnfinished = m_rescanUnfinished;
+            m_rescanUnfinished = true;
+            result = m_walletImpl->rescanBlockchain();
+            // The library reports success as well when it decided not to scan. Then nothing has changed.
+            const bool nothingDone = m_blocksRead == blocksReadBefore && m_walletImpl->blockChainHeight() >= heightBefore && heightBefore > 1
+                && nodeHeight > m_walletImpl->getRefreshFromBlockHeight();
+            if (nothingDone)
+            {
+                m_rescanUnfinished = wasUnfinished;
+                if (!neededBefore)
+                    remember(ATTRIBUTE_RESCAN_NEEDED, m_rescanNeeded, false);
+                error = result ? nodeBehind : QString::fromStdString(m_walletImpl->errorString());
+                result = false;
+            }
+            else if (result && everythingRead())
+            {
+                rescanDone();
             }
             else
             {
-                const quint64 nodeHeight = m_walletImpl->daemonBlockChainHeight();
-                const quint64 blocksReadBefore = m_blocksRead;
-                result = m_walletImpl->rescanBlockchain();
-                // The library reports success as well when it decided not to scan. Then it has read no blocks.
-                const bool nothingRead = m_blocksRead == blocksReadBefore && nodeHeight > m_walletImpl->getRefreshFromBlockHeight();
+                error = tr("The rescan was interrupted. It goes on by itself when the wallet is connected and synchronized.");
                 if (!result)
-                {
-                    error = QString::fromStdString(m_walletImpl->errorString());
-                }
-                else if (nothingRead)
-                {
-                    result = false;
-                    error = tr("The node is still catching up with the network. Try again when it's done.");
-                }
-                else if (m_walletImpl->needsFullRescan() || m_walletImpl->blockChainHeight() < nodeHeight)
-                {
-                    result = false;
-                    error = tr("The rescan was interrupted. Please start it again.");
-                }
-                m_history->refresh(currentSubaddressAccount());
-                m_subaddress->refresh(currentSubaddressAccount());
-                m_subaddressAccount->getAll();
+                    error += "\n\n" + QString::fromStdString(m_walletImpl->errorString());
+                result = false;
             }
+            m_history->refresh(currentSubaddressAccount());
+            m_subaddress->refresh(currentSubaddressAccount());
+            m_subaddressAccount->getAll();
         }
-        if (result)
-            emit updated();
+        emit updated();
     }).first;
 }
 
@@ -1404,6 +1501,8 @@ Wallet::Wallet(Monero::Wallet *w, QObject *parent)
     m_walletListener = new WalletListenerImpl(this);
     m_walletImpl->setListener(m_walletListener);
     m_currentSubaddressAccount = getCacheAttribute(ATTRIBUTE_SUBADDRESS_ACCOUNT).toUInt();
+    m_rescanNeeded = getCacheAttribute(ATTRIBUTE_RESCAN_NEEDED) == "1";
+    m_keyImagesMissing = getCacheAttribute(ATTRIBUTE_KEY_IMAGES_MISSING) == "1";
     // start cache timers
     m_connectionStatusTime.start();
     m_daemonBlockChainHeightTime.start();
@@ -1432,6 +1531,8 @@ Wallet::~Wallet()
         qDebug("Discarding unsaved in-memory wallet");
     else if(status() == Status_Critical)
         qDebug("Not storing wallet cache");
+    else if (m_rescanUnfinished)
+        qDebug("Rescan not finished, keeping the last complete wallet cache"); // it knows that a rescan is needed
     else if( m_walletImpl->store(""))
         qDebug("Wallet cache stored successfully");
     else

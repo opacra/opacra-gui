@@ -36,6 +36,7 @@
 #include <QReadWriteLock>
 #include <QDateTime>
 #include <QSet>
+#include <QStringList>
 
 namespace Monero {
 struct TransactionHistory;
@@ -65,11 +66,12 @@ public:
     quint64 minutesToUnlock() const;
     bool locked() const;
     int minedBlocks() const;
-    //! the wallet has seen this outgoing payment in a block
-    bool isConfirmed(const QString &id);
+    //! the wallet has seen all of these outgoing payments in a block
+    bool allConfirmed(const QStringList &ids);
     //! A payment that was sent again after the wallet had seen it in a block is listed twice, in a block and as
     //! waiting. The balance is wrong then, until a full rescan.
     bool hasStalePending();
+    bool hasOutgoing();
 
 signals:
     void refreshStarted() const;

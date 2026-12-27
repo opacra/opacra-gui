@@ -50,6 +50,12 @@ Rectangle {
     property alias accountHeight: mainLayout.height
     property alias balanceAllText: balanceAll.text
     property alias unlockedBalanceAllText: unlockedBalanceAll.text
+
+    function updateBalanceAll() {
+        const known = !appWindow.balanceUncertain;
+        balanceAll.text = (known ? walletManager.displayAmount(appWindow.currentWallet.balanceAll()) : "?.??") + " OPCA";
+        unlockedBalanceAll.text = (known ? walletManager.displayAmount(appWindow.currentWallet.unlockedBalanceAll()) : "?.??") + " OPCA";
+    }
     property bool selectAndSend: false
     property int currentAccountIndex
 
@@ -307,7 +313,7 @@ Rectangle {
                                 anchors.leftMargin: -balanceNumberLabel.width
                                 fontSize: 16
                                 fontFamily: MoneroComponents.Style.fontMonoRegular.name;
-                                text: balance + " OPCA"
+                                text: (appWindow.balanceUncertain ? "?.??" : balance) + " OPCA"
                                 elide: Text.ElideRight
                                 textWidth: 180
                                 themeTransition: false
@@ -396,8 +402,7 @@ Rectangle {
             subaddressAccountListView.model = appWindow.currentWallet.subaddressAccountModel;
             appWindow.currentWallet.subaddress.refresh(appWindow.currentWallet.currentSubaddressAccount)
 
-            balanceAll.text = walletManager.displayAmount(appWindow.currentWallet.balanceAll()) + " OPCA"
-            unlockedBalanceAll.text = walletManager.displayAmount(appWindow.currentWallet.unlockedBalanceAll()) + " OPCA"
+            updateBalanceAll();
         }
     }
 

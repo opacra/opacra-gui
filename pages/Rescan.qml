@@ -62,6 +62,8 @@ Rectangle {
     function fullRescan() {
         confirmationDialog.title = qsTr("Full rescan") + translationManager.emptyString;
         confirmationDialog.text = qsTr("The wallet reads the whole blockchain again to rebuild your balance and history. It can take a few minutes, longer with a remote node. You can't send until it's finished.\n\nYour coins are safe. Notes and transaction keys are kept; recipient addresses in your history are not.\n\nIf coins from before your wallet's restore height are missing, change that height first in Settings, Info.\n\nStart now?") + translationManager.emptyString;
+        if (appWindow.viewOnly)
+            confirmationDialog.text += "\n\n" + qsTr("A view-only wallet needs its key images again afterwards.");
         confirmationDialog.icon = StandardIcon.Question;
         confirmationDialog.okText = qsTr("Start rescan") + translationManager.emptyString;
         confirmationDialog.cancelText = qsTr("Cancel") + translationManager.emptyString;

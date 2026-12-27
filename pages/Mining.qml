@@ -57,12 +57,16 @@ Rectangle {
     property string stopNode: ""
     // this node didn't confirm that it stopped
     property string unstoppedNode: ""
+    // the last node that was asked to mine, or that was seen mining, until it is known to have stopped
+    property string minerNode: ""
+    // that is the node of another network, which this page can't watch
+    readonly property bool minerElsewhere: minerNode !== "" && minerNode !== appWindow.localDaemonAddress
     // a setting changed while it wasn't known whose miner is running
     property bool restartLater: false
     // only the answer to the newest question counts
     property int statusId: 0
     property bool statusPending: false
-    readonly property bool active: changing ? wanted : appWindow.isMining || unstoppedNode !== ""
+    readonly property bool active: changing ? wanted : appWindow.isMining || unstoppedNode !== "" || minerElsewhere
     readonly property bool stopMiningEnabled: active
     readonly property bool localNode: !persistentSettings.useRemoteNode
     readonly property bool ready: localNode && !appWindow.disconnected && appWindow.daemonSynced
@@ -120,7 +124,7 @@ Rectangle {
     function stop() {
         startWhenReady = false;
         restartLater = false;
-        stopNode = changing ? jobNode : unstoppedNode !== "" ? unstoppedNode : appWindow.localDaemonAddress;
+        stopNode = changing ? jobNode : unstoppedNode !== "" ? unstoppedNode : minerNode !== "" ? minerNode : appWindow.localDaemonAddress;
         wanted = false;
         change();
     }
@@ -137,25 +141,37 @@ Rectangle {
             return;
         }
         changeAgain = false;
+        if (wanted && minerElsewhere) {
+            wanted = false; // that miner has to be stopped first
+            return;
+        }
         jobWanted = wanted;
         jobAddress = mainAddress();
         jobNode = wanted ? appWindow.localDaemonAddress : stopNode;
+        if (wanted)
+            minerNode = jobNode;
         changing = walletManager.setMiningAsync(++jobId, jobNode, jobAddress, wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
+        if (!changing && !jobWanted)
+            unstoppedNode = jobNode;
     }
 
     function onMiningChanged(id, success) {
         if (id !== jobId)
             return;
         changing = false;
-        // a Stop still counts when the wallet has been closed in the meantime
-        if (changeAgain && (currentWallet || !wanted)) {
+        // first of all: which miner may still be running
+        if (!jobWanted) {
+            unstoppedNode = success ? "" : jobNode;
+            if (success && minerNode === jobNode)
+                minerNode = "";
+        }
+        // A Stop still counts when the wallet has been closed in the meantime. A Start waits for a Stop that failed.
+        if (changeAgain && (!wanted || (!!currentWallet && unstoppedNode === "" && !minerElsewhere))) {
             change();
             return;
         }
         changeAgain = false;
-        wanted = jobWanted; // a Start that was dropped with its wallet doesn't count
-        if (!jobWanted)
-            unstoppedNode = success ? "" : jobNode;
+        wanted = jobWanted; // a Start that was dropped doesn't count
         if (success) {
             appWindow.isMining = wanted;
             ownWallet = wanted && !!currentWallet && jobAddress === mainAddress();
@@ -184,7 +200,7 @@ Rectangle {
     // that takes Stop and Start.
     function restart() {
         restartLater = false;
-        if (!localNode || !active || unstoppedNode !== "")
+        if (!localNode || !active || unstoppedNode !== "" || minerElsewhere)
             return;
         if (changing ? jobAddress === mainAddress() && jobNode === appWindow.localDaemonAddress : ownWallet && ready) {
             wanted = true;
@@ -241,6 +257,8 @@ Rectangle {
         otherWallet = isMining && !!currentWallet && !ownWallet;
         if (!isMining && unstoppedNode === appWindow.localDaemonAddress)
             unstoppedNode = "";
+        if (!minerElsewhere)
+            minerNode = isMining ? appWindow.localDaemonAddress : "";
         if (restartLater)
             restart();
         else if (startWhenReady && ready) {
@@ -319,7 +337,12 @@ Rectangle {
         }
 
         MoneroComponents.WarningBox {
-            visible: root.otherWallet && root.active && !root.changing && root.unstoppedNode === ""
+            visible: root.minerElsewhere && root.unstoppedNode === "" && !root.changing
+            text: qsTr("Your node on the other network may still be mining. Press Stop first, then you can start here.") + translationManager.emptyString
+        }
+
+        MoneroComponents.WarningBox {
+            visible: root.otherWallet && root.active && !root.changing && root.unstoppedNode === "" && !root.minerElsewhere
             text: qsTr("Your node is mining to another wallet you had open before. Press Stop, then Start, to mine to this one.") + translationManager.emptyString
         }
 
@@ -418,7 +441,7 @@ Rectangle {
             height: 52
             fontSize: 18
             activeFocusOnTab: enabled
-            enabled: root.localNode || root.unstoppedNode !== ""
+            enabled: root.localNode || root.unstoppedNode !== "" || root.minerElsewhere
             primary: !root.active && !root.startWhenReady
             text: (root.active ? qsTr("Stop mining") : root.startWhenReady ? qsTr("Waiting to start. Cancel") : qsTr("Start mining")) + translationManager.emptyString
             onClicked: {
