@@ -768,7 +768,7 @@ Rectangle {
                         if (!sendButton.enabled || estimatedFee == null) {
                             return ""
                         }
-                        return "~%1 OPCA%2 %3".arg(estimatedFee)
+                        return "from ~%1 OPCA%2 %3".arg(estimatedFee)
                             .arg(estimatedFeeFiat)
                             .arg(qsTr("fee") + translationManager.emptyString);
                     }

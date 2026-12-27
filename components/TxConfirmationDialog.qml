@@ -340,7 +340,9 @@ Rectangle {
                 spacing: 16
 
                 Text {
-                    property bool maliciousTxFee: parseFloat(root.transactionFee) > 0.01
+                    // Opacra: a usual fee is 0.002, and about 0.0009 more for each extra coin that is spent.
+                    // Miners spend many small rewards, so 0.02 to 0.15 is normal for them.
+                    property bool maliciousTxFee: parseFloat(root.transactionFee) > 0.25
                     color: maliciousTxFee ? "red" : MoneroComponents.Style.defaultFontColor
                     font.pixelSize: maliciousTxFee ? 20 : 15
                     text: {

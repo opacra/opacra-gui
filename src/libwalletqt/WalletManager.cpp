@@ -40,6 +40,7 @@
 #include <QDebug>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrent>
+#include <QThreadPool>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QString>
@@ -318,10 +319,6 @@ QString WalletManager::paymentIdFromAddress(const QString &address, NetworkType:
 
 void WalletManager::setDaemonAddressAsync(const QString &address)
 {
-    {
-        QMutexLocker locker(&m_daemonAddressMutex);
-        m_daemonAddress = address;
-    }
     m_scheduler.run([this, address] {
         m_pimpl->setDaemonAddress(address.toStdString());
     });
@@ -353,20 +350,27 @@ double WalletManager::miningHashRate() const
 }
 
 // One request to the node with its own connection, so that a slow answer never holds up the wallet's other calls.
-bool WalletManager::nodeRequest(const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
+bool WalletManager::nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response)
 {
-    std::string address;
-    {
-        QMutexLocker locker(&m_daemonAddressMutex);
-        address = m_daemonAddress.toStdString();
-    }
     const auto client = std::make_shared<net::http::client>();
-    if (address.empty() || !client->set_server(address, boost::none))
+    if (address.isEmpty() || !client->set_server(address.toStdString(), boost::none) || !client->connect(std::chrono::seconds(10)))
     {
         return false;
     }
 
+    // Only a connected client can be interrupted, so this comes after connect()
     const bool slow = timeoutSeconds > 15;
+    if (slow)
+    {
+        // don't take one of the few pool threads away from the wallet's other work while waiting
+        QThreadPool::globalInstance()->releaseThread();
+    }
+    const auto thread = sg::make_scope_guard([slow]() noexcept {
+        if (slow)
+        {
+            QThreadPool::globalInstance()->reserveThread();
+        }
+    });
     if (slow)
     {
         QMutexLocker locker(&m_interruptMiningChangeMutex);
@@ -397,7 +401,7 @@ bool WalletManager::nodeRequest(const char *uri, const QJsonObject &request, int
     return true;
 }
 
-void WalletManager::miningStatusAsync()
+void WalletManager::miningStatusAsync(const QString &node)
 {
     {
         QMutexLocker locker(&m_mutex);
@@ -406,20 +410,24 @@ void WalletManager::miningStatusAsync()
             return;
         }
     }
-    m_scheduler.run([this] {
+    m_scheduler.run([this, node] {
         QJsonObject response;
-        const bool active = nodeRequest("/mining_status", {}, 10, response) && response["active"].toBool();
+        const bool active = nodeRequest(node, "/mining_status", {}, 10, response) && response["active"].toBool();
         emit miningStatus(active, active ? response["speed"].toDouble() : 0, active ? response["difficulty"].toDouble() : 0, active ? response["address"].toString() : QString());
     });
 }
 
-void WalletManager::setMiningAsync(const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
+void WalletManager::setMiningAsync(const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery)
 {
-    m_scheduler.run([this, address, threads, backgroundMining, ignoreBattery] {
+    m_scheduler.run([this, node, address, threads, backgroundMining, ignoreBattery] {
+        bool success = false;
+        const auto answer = sg::make_scope_guard([this, &success]() noexcept {
+            emit miningChanged(success);
+        });
         // The node answers once every miner thread has ended. A thread that is still preparing
         // its memory ends only after that, which takes up to a minute or two on a slow computer.
         QJsonObject response;
-        bool success = nodeRequest("/stop_mining", {}, 300, response);
+        success = nodeRequest(node, "/stop_mining", {}, 300, response);
         if (success && threads > 0)
         {
             const QJsonObject request{
@@ -428,13 +436,12 @@ void WalletManager::setMiningAsync(const QString &address, quint32 threads, bool
                 {"do_background_mining", backgroundMining},
                 {"ignore_battery", ignoreBattery},
             };
-            success = nodeRequest("/start_mining", request, 60, response) && response["status"].toString() == "OK";
+            success = nodeRequest(node, "/start_mining", request, 60, response) && response["status"].toString() == "OK";
             if (!success)
             {
                 qWarning() << "The node didn't start mining:" << response["status"].toString();
             }
         }
-        emit miningChanged(success);
     });
 }
 

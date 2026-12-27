@@ -161,10 +161,11 @@ public:
     Q_INVOKABLE bool localDaemonSynced() const;
     Q_INVOKABLE bool isDaemonLocal(const QString &daemon_address) const;
 
-    Q_INVOKABLE void miningStatusAsync();
+    // Mining calls name the node themselves: it is always the person's own node, never a remote one
+    Q_INVOKABLE void miningStatusAsync(const QString &node);
     // Stops the node's miner and starts it again with these settings; 0 threads only stops it.
     // Stopping can take a while when the miner is still warming up, so this never runs on the UI thread.
-    Q_INVOKABLE void setMiningAsync(const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery);
+    Q_INVOKABLE void setMiningAsync(const QString &node, const QString &address, quint32 threads, bool backgroundMining, bool ignoreBattery);
 
     // QML missing such functionality, implementing these helpers here
     Q_INVOKABLE QString urlToLocalPath(const QUrl &url) const;
@@ -224,7 +225,7 @@ public slots:
 private:
     friend class WalletPassphraseListenerImpl;
 
-    bool nodeRequest(const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response);
+    bool nodeRequest(const QString &address, const char *uri, const QJsonObject &request, int timeoutSeconds, QJsonObject &response);
 
     static WalletManager * m_instance;
     Monero::WalletManager * m_pimpl;
@@ -234,8 +235,6 @@ private:
     QMutex m_mutex_passphraseReceiver;
     QString m_proxyAddress;
     mutable QMutex m_proxyMutex;
-    QString m_daemonAddress;
-    mutable QMutex m_daemonAddressMutex;
     std::function<void()> m_interruptMiningChange;
     QMutex m_interruptMiningChangeMutex;
     bool m_shuttingDown = false;

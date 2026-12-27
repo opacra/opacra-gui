@@ -105,6 +105,7 @@ Rectangle {
         change();
     }
 
+    // Mining only ever talks to the person's own node, so the wallet's address never goes to a remote one.
     // One change at a time. A click during a change is kept and done right after it.
     function change() {
         hashrate = 0;
@@ -112,9 +113,9 @@ Rectangle {
             changeAgain = true;
             return;
         }
-        changing = true;
         changeAgain = false;
-        walletManager.setMiningAsync(currentWallet ? currentWallet.address(0, 0) : "", wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
+        changing = true;
+        walletManager.setMiningAsync(appWindow.localDaemonAddress, currentWallet ? currentWallet.address(0, 0) : "", wanted ? threads : 0, persistentSettings.allow_background_mining, persistentSettings.miningIgnoreBattery);
     }
 
     function onMiningChanged(success) {
@@ -147,15 +148,22 @@ Rectangle {
             start();
     }
 
+    // Without its own node the page can't show or stop the miner, so it doesn't leave it running
+    onLocalNodeChanged: {
+        if (!localNode && (active || startWhenReady))
+            stop();
+    }
+
     function clearFields() {
         startWhenReady = false;
+        changeAgain = false;
         otherWallet = false;
         hashrate = 0;
         difficulty = 0;
     }
 
     function update() {
-        walletManager.miningStatusAsync();
+        walletManager.miningStatusAsync(appWindow.localDaemonAddress);
     }
 
     function onMiningStatus(isMining, nodeHashrate, nodeDifficulty, address) {
@@ -176,7 +184,7 @@ Rectangle {
 
     function miningError() {
         errorPopup.title = qsTr("Mining didn't start") + translationManager.emptyString;
-        errorPopup.text = qsTr("Your node couldn't start mining. Wait until the wallet is synchronized, then try again.") + translationManager.emptyString;
+        errorPopup.text = qsTr("Your node couldn't start mining. Wait until the wallet is connected and synchronized, then try again.") + translationManager.emptyString;
         errorPopup.icon = StandardIcon.Critical;
         errorPopup.open();
     }
@@ -187,8 +195,9 @@ Rectangle {
     }
 
     Timer {
-        interval: 2000
-        running: (middlePanel.state === "Mining" || root.startWhenReady) && currentWallet !== undefined && root.localNode
+        // slower on the other pages, only to keep the "Mining" sign in the side menu true
+        interval: middlePanel.state === "Mining" || root.startWhenReady ? 2000 : 15000
+        running: (middlePanel.state === "Mining" || root.startWhenReady || root.active) && currentWallet !== undefined && root.localNode
         triggeredOnStart: true
         repeat: true
         onTriggered: root.update()
