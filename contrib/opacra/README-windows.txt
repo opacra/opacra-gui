@@ -11,6 +11,15 @@ The first time:
 - The wallet runs its own Opacra node (opacrad.exe, in this folder) and downloads the
   blockchain the first time. Wait until it shows as synchronised before sending.
 
+Mining:
+- Open Mining in the menu, choose Light, Normal or Full, and press Start mining. You can press
+  it before everything is synchronised: mining then starts by itself. Press Stop mining to end
+  it. When your PC finds a block, the whole miner reward goes to this wallet.
+
+Updating from an earlier version:
+- Close the old wallet. If it asks about the local node, choose Force stop. Unzip this version
+  and start it. Your wallets and the blockchain stay where they are.
+
 Good to know:
 - Mainnet addresses start with Pa. Testnet addresses start with Te, and testnet coins
   have no value.
