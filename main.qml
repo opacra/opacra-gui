@@ -857,6 +857,7 @@ ApplicationWindow {
             return;
         middlePanel.rescanView.running = "";
         updateBalance();
+        refreshAccountList();
         if (ok) {
             appWindow.showStatusMessage(qsTr("Full rescan finished"), 5);
         } else if (rescanQuiet) {
@@ -1197,6 +1198,13 @@ ApplicationWindow {
     property bool paymentOpen: false
     // the wallet knows that its balance can be wrong, and repairs it with a full rescan as soon as it can
     property bool balanceUncertain: false
+    onBalanceUncertainChanged: refreshAccountList()
+
+    // the amounts per account are only worked out when they're asked for
+    function refreshAccountList() {
+        if (currentWallet && !balanceUncertain && middlePanel.state === "Account")
+            currentWallet.subaddressAccount.refresh();
+    }
     property bool keyImagesMissing: false
     // what is known about the payment that is being sent, also over several tries
     property var payment: null
@@ -2098,6 +2106,8 @@ ApplicationWindow {
             } else {
                 informationPopup.title  = qsTr("Error") + translationManager.emptyString;
                 informationPopup.text  = qsTr("Error: ") + currentWallet.errorString;
+                if (!currentWallet.wasBusy())
+                    informationPopup.text += "\n\n" + qsTr("Keep both passwords. If the old one no longer opens the wallet, use the new one.");
                 informationPopup.icon  = StandardIcon.Critical;
             }
             informationPopup.onCloseCallback = null;
@@ -2389,7 +2399,7 @@ ApplicationWindow {
         repeat: true
         running: persistentSettings.autosave
         onTriggered: {
-            if (currentWallet && !currentWallet.refreshing) {
+            if (currentWallet && !currentWallet.refreshing && !currentWallet.balanceUncertain()) {
                 currentWallet.storeAsync(function(success) {
                     if (success) {
                         appWindow.showStatusMessage(qsTr("Autosaved the wallet"), 3);

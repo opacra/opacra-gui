@@ -199,15 +199,6 @@ Rectangle {
                         }
                         if (!isNaN(_restoreHeight)) {
                             if(_restoreHeight >= 0) {
-                                const oldHeight = currentWallet.walletCreationHeight;
-                                currentWallet.walletCreationHeight = _restoreHeight
-                                // Restore height is saved in .keys file. Set password to trigger rewrite.
-                                if (!currentWallet.setPassword(appWindow.walletPassword)) {
-                                    appWindow.showStatusMessage(currentWallet.errorString, 5);
-                                    currentWallet.walletCreationHeight = oldHeight;
-                                    return;
-                                }
-
                                 // Show confirmation dialog
                                 confirmationDialog.title = qsTr("Rescan wallet cache") + translationManager.emptyString;
                                 confirmationDialog.text  = qsTr("Are you sure you want to rebuild the wallet cache?\n"
@@ -219,6 +210,10 @@ Rectangle {
                                                                 );
                                 confirmationDialog.icon = StandardIcon.Question
                                 confirmationDialog.onAcceptedCallback = function() {
+                                    if (!currentWallet.changeWalletCreationHeight(_restoreHeight, appWindow.walletPassword)) {
+                                        appWindow.showStatusMessage(currentWallet.errorString, 5);
+                                        return;
+                                    }
                                     appWindow.closeWallet(function() {
                                         walletManager.clearWalletCache(persistentSettings.wallet_path);
                                         walletManager.openWalletAsync(persistentSettings.wallet_path, appWindow.walletPassword,

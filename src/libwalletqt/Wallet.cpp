@@ -256,7 +256,7 @@ void Wallet::storeAsync(const QJSValue &callback, const QString &path /* = "" */
 
             // half a rescan never replaces the last complete state
             if (m_rescanUnfinished && path.isEmpty())
-                return QJSValueList{QJSValue(true)};
+                return QJSValueList{QJSValue(false)};
             return QJSValueList{QJSValue(m_walletImpl->store(path.toStdString()))};
         },
         callback);
@@ -1378,10 +1378,19 @@ bool Wallet::useForkRules(quint8 required_version, quint64 earlyBlocks) const
     }
 }
 
-void Wallet::setWalletCreationHeight(quint64 height)
+bool Wallet::changeWalletCreationHeight(quint64 height, const QString &password)
 {
-    m_walletImpl->setRefreshFromBlockHeight(height);
+    const bool changed = whenIdle([&] {
+        const quint64 before = m_walletImpl->getRefreshFromBlockHeight();
+        m_walletImpl->setRefreshFromBlockHeight(height);
+        // The height is part of the .keys file, and that's written together with the password
+        if (m_walletImpl->setPassword(password.toStdString()))
+            return true;
+        m_walletImpl->setRefreshFromBlockHeight(before);
+        return false;
+    });
     emit walletCreationHeightChanged();
+    return changed;
 }
 
 QString Wallet::getDaemonLogPath() const
@@ -1503,6 +1512,14 @@ Wallet::Wallet(Monero::Wallet *w, QObject *parent)
     m_currentSubaddressAccount = getCacheAttribute(ATTRIBUTE_SUBADDRESS_ACCOUNT).toUInt();
     m_rescanNeeded = getCacheAttribute(ATTRIBUTE_RESCAN_NEEDED) == "1";
     m_keyImagesMissing = getCacheAttribute(ATTRIBUTE_KEY_IMAGES_MISSING) == "1";
+    const QString file = QString::fromStdString(m_walletImpl->path());
+    if (!file.isEmpty() && QFile::exists(file + ".keys") && !QFile::exists(file))
+    {
+        // The wallet is built up again from its keys. Until everything is read, nothing is saved: a file that
+        // stands at block 1 would pass for a brand new wallet the next time, and older payments would be skipped.
+        m_rescanNeeded = true;
+        m_rescanUnfinished = true;
+    }
     // start cache timers
     m_connectionStatusTime.start();
     m_daemonBlockChainHeightTime.start();

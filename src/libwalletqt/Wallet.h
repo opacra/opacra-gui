@@ -91,7 +91,7 @@ class Wallet : public QObject, public PassprasePrompter
     Q_PROPERTY(QString publicSpendKey READ getPublicSpendKey)
     Q_PROPERTY(QString daemonLogPath READ getDaemonLogPath CONSTANT)
     Q_PROPERTY(QString proxyAddress READ getProxyAddress WRITE setProxyAddress NOTIFY proxyAddressChanged)
-    Q_PROPERTY(quint64 walletCreationHeight READ getWalletCreationHeight WRITE setWalletCreationHeight NOTIFY walletCreationHeightChanged)
+    Q_PROPERTY(quint64 walletCreationHeight READ getWalletCreationHeight NOTIFY walletCreationHeightChanged)
 
 public:
 
@@ -149,6 +149,8 @@ public:
 
     //! changes the password using existing parameters (path, seed, seed lang)
     Q_INVOKABLE bool setPassword(const QString &password);
+    //! the last request was turned down because the wallet was busy; nothing has changed
+    Q_INVOKABLE bool wasBusy() const { return m_busy; }
 
     //! returns wallet's public address
     Q_INVOKABLE QString address(quint32 accountIndex, quint32 addressIndex) const;
@@ -373,7 +375,8 @@ public:
     QString getPublicSpendKey() const {return QString::fromStdString(m_walletImpl->publicSpendKey());}
 
     quint64 getWalletCreationHeight() const {return m_walletImpl->getRefreshFromBlockHeight();}
-    void setWalletCreationHeight(quint64 height);
+    //! changes the height in the .keys file, or changes nothing and returns false
+    Q_INVOKABLE bool changeWalletCreationHeight(quint64 height, const QString &password);
 
     QString getDaemonLogPath() const;
     QString getWalletLogPath() const;
